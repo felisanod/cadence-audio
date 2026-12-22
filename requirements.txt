@@ -1,0 +1,3 @@
+PyQt5-sip
+yt-dlp[default]==2026.12.12
+SecretStorage
