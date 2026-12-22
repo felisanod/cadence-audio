@@ -1,0 +1,55 @@
+name: Test and build Cadence
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cadence-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  debian:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      QT_QPA_PLATFORM: offscreen
+      PIP_DEFAULT_TIMEOUT: "120"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Install build tools and Qt libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-venv curl openssl unzip dpkg libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3
+
+      - name: Prepare bundled runtimes
+        run: ./prepare.sh
+
+      - name: Build Debian package
+        run: ./build-deb.sh
+
+      - name: Check packaged app and run offline tests
+        run: |
+          dpkg-deb -x dist/*.deb build/check
+          app="$PWD/build/check/opt/cadence"
+          "$app/run" --smoke-test
+          "$app/bin/deno" --version
+          cp test_audio.py "$app/"
+          cd "$app"
+          ./runtime/bin/python3.12 -B -m unittest discover -v
+
+      - name: Save tested installer
+        uses: actions/upload-artifact@v6
+        with:
+          name: cadence-amd64-${{ github.run_number }}
+          path: dist/*.deb
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
