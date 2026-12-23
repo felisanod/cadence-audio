@@ -13,6 +13,7 @@ from mutagen.id3 import APIC, Frames, ID3, USLT
 
 ROOT = Path(__file__).resolve().parent
 DENO = ROOT / 'bin/deno'
+VIDEO_RESOLUTIONS = (2160, 1440, 1080, 720, 480, 360, 240, 144)
 
 
 def valid_url(url):
@@ -127,6 +128,11 @@ def convert(source, target, rate, title, check):
     command = [converter(), '-nostdin', '-loglevel', 'error', '-i', source,
                '-map', '0:a:0', '-vn', '-c:a', 'libmp3lame', '-b:a', f'{rate}k',
                '-metadata', f'title={title}', target]
+    run_ffmpeg(command, check)
+
+
+def run_ffmpeg(command, check):
+    check()
     with subprocess.Popen(command, stderr=subprocess.PIPE, text=True) as process:
         try:
             while True:
@@ -139,13 +145,64 @@ def convert(source, target, rate, title, check):
             if process.poll() is None:
                 process.kill()
         if process.returncode:
-            raise RuntimeError(error or 'Audio conversion failed.')
+            raise RuntimeError(error or 'Media conversion failed.')
 
 
-def download(url, folder, rate, chrome, update, check):
+def resolution(fmt):
+    # Use the short edge, so a 720 x 1280 Short counts as 720p.
+    return min((n for n in (fmt.get('height'), fmt.get('width')) if n), default=0)
+
+
+def video_formats(formats, limit):
+    """Choose one combined stream or a video and its separate soundtrack."""
+    # yt-dlp orders streams from worst to best. Keep its preference for language
+    # and quality when multiple streams have the same resolution and codec.
+    ranked = list(reversed(formats))
+    audio = next((f for f in ranked if f.get('vcodec') == 'none'
+                  and f.get('acodec') != 'none'), None)
+    candidates = [f for f in ranked if f.get('vcodec') != 'none'
+                  and (not limit or 0 < resolution(f) <= limit)
+                  and (f.get('acodec') != 'none' or audio)]
+    if not candidates:
+        if limit:
+            raise ValueError(f'No video with sound available up to {limit}p. '
+                             'Try a higher resolution or Best available.')
+        raise ValueError('No video with sound is available for this link.')
+
+    def preference(fmt):
+        return (resolution(fmt), fmt.get('fps') or 0,
+                (fmt.get('vcodec') or '').startswith(('avc', 'h264')))
+
+    video = max(candidates, key=preference)
+    return [video, audio] if video.get('acodec') == 'none' else [video]
+
+
+def save_video(streams, target, title, check):
+    # Download each stream separately so cancellation also works during muxing.
+    command = [converter(), '-nostdin', '-loglevel', 'error']
+    for stream in streams:
+        command.extend(['-i', stream['filepath']])
+    audio_codec = streams[-1].get('acodec') or ''
+    audio_args = (['-c:a', 'copy'] if audio_codec.startswith(('mp4a', 'aac'))
+                  else ['-c:a', 'aac', '-b:a', '192k'])
+    command.extend(['-map', '0:v:0', '-map', f'{len(streams)-1}:a:0',
+                    '-c:v', 'copy', *audio_args, '-movflags', '+faststart',
+                    '-metadata', f'title={title}', target])
+    run_ffmpeg(command, check)
+
+
+def download(url, folder, rate, chrome, update, check, *, video_limit=None):
     if not valid_url(url):
         raise ValueError('Enter a YouTube video link.')
+    # None keeps the original MP3 mode. Zero means unrestricted video.
+    video = video_limit is not None
     folder.mkdir(parents=True, exist_ok=True)
+    selected = []
+
+    def select_video(ctx):
+        check()
+        selected[:] = video_formats(ctx['formats'], video_limit)
+        return selected
 
     def progress(data):
         check()
@@ -153,11 +210,22 @@ def download(url, folder, rate, chrome, update, check):
             total = data.get('total_bytes') or data.get('total_bytes_estimate')
             percent = min(99, int(100 * data['downloaded_bytes'] / total)) if total else -1
             speed = data.get('speed')
-            update(percent, 'Downloading' + (f'   ·   {speed / 1048576:.1f} MB/s' if speed else ''))
+            label = 'Downloading'
+            if selected:
+                size = resolution(selected[0])
+                label = f'Downloading {size}p video' if size else 'Downloading video'
+                if len(selected) == 2:
+                    if data['info_dict'].get('vcodec') == 'none':
+                        label = 'Downloading audio (2/2)'
+                    else:
+                        label += ' (1/2)'
+            update(percent, label + (f'   ·   {speed / 1048576:.1f} MB/s' if speed else ''))
 
     with TemporaryDirectory(dir=folder, prefix='.cadence-') as tmp:
-        opts = dict(format='bestaudio/best', paths={'home': tmp},
-                    outtmpl='%(title).150B [%(id)s].%(ext)s', noplaylist=True,
+        name = '%(title).150B [%(id)s]'
+        opts = dict(format=select_video if video else 'bestaudio/best', paths={'home': tmp},
+                    outtmpl='stream-%(format_id)s.%(ext)s' if video else name + '.%(ext)s',
+                    noplaylist=True,
                     playlistend=1, quiet=True, noprogress=True, no_color=True,
                     socket_timeout=15, retries=3, fixup='never', ffmpeg_location=str(converter()),
                     js_runtimes={'deno': {'path': str(DENO)}}, progress_hooks=[progress])
@@ -168,19 +236,32 @@ def download(url, folder, rate, chrome, update, check):
             check()
             if 'entries' in info:
                 info = next(iter(info['entries']))
-            update(100, 'Fetching cover art…')
-            cover = cover_image(ydl, info)
+            streams = info['requested_downloads']
+            if video:
+                stem = Path(ydl.prepare_filename(info, outtmpl=name + '.mp4')).stem
+                size = resolution(selected[0])
+                if size:
+                    stem += f' [{size}p]'
+            else:
+                update(-1, 'Fetching cover art…')
+                cover = cover_image(ydl, info)
         check()
-        src = Path(info['requested_downloads'][0]['filepath'])
-        update(100, 'Converting to MP3…')
-        output = Path(tmp) / 'converted.mp3'
-        convert(src, output, rate, info['title'], check)
-        check()
-        update(100, 'Adding track information…')
-        embed_metadata(output, info, cover)
+        if video:
+            update(-1, 'Preparing MP4 with audio…')
+            output = Path(tmp) / 'converted.mp4'
+            save_video(streams, output, info['title'], check)
+        else:
+            src = Path(streams[0]['filepath'])
+            stem = src.stem
+            update(-1, 'Converting to MP3…')
+            output = Path(tmp) / 'converted.mp3'
+            convert(src, output, rate, info['title'], check)
+            check()
+            update(-1, 'Adding track information…')
+            embed_metadata(output, info, cover)
         check()
         for n in range(1, 10000):
-            dest = folder / (src.stem + (f' ({n})' if n > 1 else '') + '.mp3')
+            dest = folder / (stem + (f' ({n})' if n > 1 else '') + output.suffix)
             try:
                 with dest.open("xb"):
                     pass
@@ -192,4 +273,4 @@ def download(url, folder, rate, chrome, update, check):
                 dest.unlink()
                 raise
             return dest
-        raise RuntimeError('Too many copies of this track.')
+        raise RuntimeError('Too many copies of this file.')

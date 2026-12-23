@@ -41,7 +41,7 @@ jobs:
           app="$PWD/build/check/opt/cadence"
           "$app/run" --smoke-test
           "$app/bin/deno" --version
-          cp test_audio.py "$app/"
+          cp test_*.py "$app/"
           cd "$app"
           ./runtime/bin/python3.12 -B -m unittest discover -v
 

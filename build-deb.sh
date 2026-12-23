@@ -1,6 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")"
+version=1.1.0
 mkdir -p build
 runtime=$(dirname "$(dirname "$(venv/bin/uv python find --managed-python 3.12)")")
 stage=$(mktemp -d "$PWD/build/cadence.XXXXXX")
@@ -33,7 +34,7 @@ printf '#!/bin/sh\nexec /opt/cadence/run "$@"\n' > "$stage/usr/bin/cadence"
 chmod 755 "$stage/usr/bin/cadence" "$app/run" "$stage"
 cat > "$stage/DEBIAN/control" <<EOF
 Package: cadence-audio
-Version: 1.0.0
+Version: $version
 Architecture: amd64
 Section: sound
 Priority: optional
@@ -41,9 +42,9 @@ Maintainer: Cadence Build <build@localhost>
 Installed-Size: $(du -sk "$app"|cut -f1)
 Depends: libc6 (>= 2.34), libgcc-s1, libstdc++6, libgl1, libdbus-1-3, libfontconfig1, libfreetype6, libglib2.0-0t64 | libglib2.0-0, libx11-6, libx11-xcb1, libxext6, libxrender1, libxcb1, libxcb-render0, libxcb-shape0, libxcb-shm0, libxcb-xfixes0, libxcb-randr0, libxcb-image0, libxcb-keysyms1, libxcb-icccm4, libxcb-render-util0, libxcb-xinerama0, libxcb-xkb1, libxkbcommon0, libxkbcommon-x11-0, zlib1g
 Recommends: xdg-utils
-Description: Cadence YouTube audio downloader
- Save individual YouTube videos as MP3 audio with bundled conversion tools.
+Description: Cadence YouTube audio and video downloader
+ Save individual YouTube links as tagged MP3 audio or MP4 video with sound.
 EOF
 chmod -R go-w "$stage"
 QT_QPA_PLATFORM=offscreen "$app/run" --smoke-test
-dpkg-deb --root-owner-group -Zzstd -z4 --build "$stage" dist/cadence-audio_1.0.0_amd64.deb
+dpkg-deb --root-owner-group -Zzstd -z4 --build "$stage" "dist/cadence-audio_${version}_amd64.deb"

@@ -3,10 +3,10 @@ import sys
 from pathlib import Path
 
 from PyQt5.QtCore import Qt, QThread, pyqtSignal, QSettings, QUrl, QPointF, QTimer
-from PyQt5.QtGui import QPainter, QColor, QPen, QIcon, QDesktopServices
+from PyQt5.QtGui import QPainter, QColor, QPen, QIcon, QDesktopServices, QPolygonF
 from PyQt5.QtWidgets import (QApplication, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QPushButton, QLineEdit, QComboBox, QCheckBox, QFileDialog,
-    QProgressBar, QMessageBox, QSizePolicy)
+    QProgressBar, QMessageBox, QSizePolicy, QButtonGroup)
 
 import engine
 
@@ -18,9 +18,10 @@ class Cancelled(Exception):
 class Worker(QThread):
     progress = pyqtSignal(int, str)
 
-    def __init__(self, *args):
+    def __init__(self, *args, video_limit=None):
         super().__init__()
         self.args = args
+        self.video_limit = video_limit
         self.error = ''
         self.result = None
 
@@ -30,13 +31,16 @@ class Worker(QThread):
 
     def run(self):
         try:
-            self.result = engine.download(*self.args, self.progress.emit, self.check)
+            self.result = engine.download(*self.args, self.progress.emit, self.check,
+                                          video_limit=self.video_limit)
         except Exception as exc:
             if not self.isInterruptionRequested():
-                self.error = str(exc) or 'Unable to save this track.'
+                self.error = str(exc) or 'Unable to save this file.'
 
 
 class Cover(QWidget):
+    video = False
+
     def paintEvent(self, event):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
@@ -48,6 +52,18 @@ class Cover(QWidget):
             p.drawLine(QPointF(i*7, -h), QPointF(i*7, h))
         p.setBrush(QColor('#102224'))
         p.setPen(Qt.NoPen)
+        if self.video:
+            p.rotate(-10)
+            p.drawRoundedRect(-92, -65, 184, 130, 10, 10)
+            p.setBrush(QColor('#284441'))
+            p.drawRoundedRect(-82, -46, 164, 92, 5, 5)
+            p.setBrush(QColor('#72bea4'))
+            for x in range(-80, 81, 20):
+                for y in (-56, 56):
+                    p.drawRoundedRect(x-5, y-4, 10, 8, 2, 2)
+            p.setBrush(QColor('#ffaf79'))
+            p.drawPolygon(QPolygonF([QPointF(-15, -24), QPointF(24, 0), QPointF(-15, 24)]))
+            return
         p.drawEllipse(QPointF(), 94, 94)
         p.setBrush(Qt.NoBrush)
         for r in range(38, 94, 4):
@@ -71,6 +87,7 @@ QPushButton { font-weight:bold; }
 QComboBox::drop-down { border:none; width:30px; }
 QComboBox::down-arrow { image:url(arrow.svg); width:14px; height:14px; }
 QPushButton:hover { background:#e1f2e9; }
+QPushButton:checked { background:#dbf5e8; color:#105440; border:2px solid #228668; }
 QPushButton:focus, QLineEdit:focus, QComboBox:focus { border:2px solid #228668; }
 #main { background:#14674f; color:white; border:none; min-height:48px; font-size:16px; }
 #main:hover { background:#105440; }
@@ -85,21 +102,20 @@ class Window(QWidget):
     def __init__(self):
         super().__init__()
         self.setObjectName('window')
-        self.setWindowTitle('Cadence — YouTube Audio Downloader')
-        self.resize(682, 555)
+        self.setWindowTitle('Cadence — YouTube Downloader')
+        self.resize(682, 615)
         self.setMinimumWidth(610)
         self.settings = QSettings('Cadence', 'Audio')
-        self.folder = Path(self.settings.value('folder', str(Path.home()/'Music'/'YouTube Audio')))
         self.worker = None
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        cover = Cover()
-        cover.setFixedHeight(136)
-        header = QVBoxLayout(cover)
+        self.cover = Cover()
+        self.cover.setFixedHeight(136)
+        header = QVBoxLayout(self.cover)
         header.setContentsMargins(32, 24, 0, 28)
         header.addWidget(QLabel('Cadence', objectName='title'))
-        header.addWidget(QLabel('YouTube audio downloader', objectName='subtitle'))
-        layout.addWidget(cover)
+        header.addWidget(QLabel('YouTube audio and video', objectName='subtitle'))
+        layout.addWidget(self.cover)
         body = QVBoxLayout()
         body.setContentsMargins(32, 20, 32, 24)
         body.setSpacing(10)
@@ -118,16 +134,31 @@ class Window(QWidget):
         self.paste = QPushButton('Paste', clicked=self.clipboard)
         row(self.link, self.paste)
         body.addSpacing(6)
+        self.modes = QButtonGroup(self)
+        self.audio = QPushButton('Audio  ·  MP3', checkable=True)
+        self.video = QPushButton('Video  ·  MP4', checkable=True)
+        self.modes.addButton(self.audio)
+        self.modes.addButton(self.video)
+        row(self.audio, self.video)
+        self.quality = QLabel(objectName='heading')
         self.rate = QComboBox()
-        self.rate.addItems([f'{n} kbps' for n in (128, 192, 256, 320)])
+        for rate in (128, 192, 256, 320):
+            self.rate.addItem(f'{rate} kbps', rate)
         self.rate.setCurrentIndex(int(self.settings.value('rate', 1)))
+        self.limit = QComboBox()
+        self.limit.addItem('Best available', 0)
+        for size in engine.VIDEO_RESOLUTIONS:
+            self.limit.addItem(f'{size}p' + (' (4K)' if size == 2160 else ''), size)
+        self.limit.setCurrentIndex(self.limit.findData(self.settings.value('videoLimit', 1080, int)))
+        self.limit.setToolTip('Choose the highest resolution available up to this limit.')
+        self.limit.setMinimumWidth(175)
+        self.rate.setMinimumWidth(175)
         self.chrome = QCheckBox('Use Chrome cookies')
         self.chrome.setToolTip('Use your local Chrome session for videos requiring sign-in.')
-        row(QLabel('MP3 quality', objectName='heading'), self.rate, self.chrome)
+        row(self.quality, self.rate, self.limit, self.chrome)
         body.addSpacing(6)
         body.addWidget(QLabel('Save to', objectName='heading'))
         self.path = QLineEdit(readOnly=True)
-        self.show_folder()
         self.change = QPushButton('Change…', clicked=self.choose)
         row(self.path, self.change, QPushButton('Open folder', clicked=self.open_folder))
         body.addStretch()
@@ -141,8 +172,29 @@ class Window(QWidget):
         body.addSpacing(5)
         self.action = QPushButton('Download MP3', objectName='main', clicked=self.toggle)
         body.addWidget(self.action)
-        self.controls = [self.link, self.paste, self.change, self.chrome, self.rate]
+        self.controls = [self.link, self.paste, self.change, self.chrome, self.rate,
+                         self.audio, self.video, self.limit]
+        self.video.toggled.connect(self.set_mode)
+        if self.settings.value('mode') == 'mp4':
+            self.video.setChecked(True)
+        else:
+            self.audio.setChecked(True)
+            self.set_mode(False)
         self.link.setFocus()
+
+    def set_mode(self, video):
+        self.cover.video = video
+        self.cover.update()
+        self.rate.setVisible(not video)
+        self.limit.setVisible(video)
+        self.quality.setText('Max resolution' if video else 'Audio bitrate')
+        self.quality.setBuddy(self.limit if video else self.rate)
+        self.folder_key = 'videoFolder' if video else 'folder'
+        default = 'Videos/YouTube Videos' if video else 'Music/YouTube Audio'
+        self.folder = Path(self.settings.value(self.folder_key, str(Path.home()/default)))
+        self.show_folder()
+        self.action.setText('Download MP4' if video else 'Download MP3')
+        self.update_status(0, 'Ready')
 
     def clipboard(self):
         self.link.setText(QApplication.clipboard().text().strip())
@@ -153,10 +205,10 @@ class Window(QWidget):
         self.path.setToolTip(str(self.folder))
 
     def choose(self):
-        name = QFileDialog.getExistingDirectory(self, 'Save audio to', str(self.folder))
+        name = QFileDialog.getExistingDirectory(self, 'Save downloads to', str(self.folder))
         if name:
             self.folder = Path(name)
-            self.settings.setValue('folder', name)
+            self.settings.setValue(self.folder_key, name)
             self.show_folder()
 
     def open_folder(self):
@@ -186,10 +238,12 @@ class Window(QWidget):
         for control in self.controls:
             control.setEnabled(False)
         self.settings.setValue('rate', self.rate.currentIndex())
+        self.settings.setValue('videoLimit', self.limit.currentData())
+        self.settings.setValue('mode', 'mp4' if self.video.isChecked() else 'mp3')
         self.action.setText('Cancel download')
         self.update_status(-1, 'Reading video details…')
-        self.worker = Worker(url, self.folder, int(self.rate.currentText().split()[0]),
-                             self.chrome.isChecked())
+        self.worker = Worker(url, self.folder, self.rate.currentData(), self.chrome.isChecked(),
+                             video_limit=self.limit.currentData() if self.video.isChecked() else None)
         self.worker.progress.connect(self.update_status)
         self.worker.finished.connect(self.done)
         self.worker.start()
@@ -207,7 +261,7 @@ class Window(QWidget):
         worker.deleteLater()
         for control in self.controls + [self.action]:
             control.setEnabled(True)
-        self.action.setText('Download MP3')
+        self.action.setText('Download MP4' if self.video.isChecked() else 'Download MP3')
         if worker.error:
             self.update_status(0, 'Download failed')
             QMessageBox.warning(self, 'Download failed', worker.error)
