@@ -81,6 +81,7 @@ QWidget { color:#183733; font: 14px "DejaVu Sans"; }
 #title { font-size:35px; font-weight:bold; color:white; }
 #subtitle { color:#a6e8ce; font-size:15px; }
 #heading { font-weight:bold; }
+#source { color:#14674f; font-size:13px; font-weight:bold; }
 QPushButton, QComboBox, QLineEdit { background:white; border:1px solid #cddad4;
  border-radius:8px; padding:0 14px; min-height:42px; }
 QPushButton { font-weight:bold; }
@@ -102,11 +103,13 @@ class Window(QWidget):
     def __init__(self):
         super().__init__()
         self.setObjectName('window')
-        self.setWindowTitle('Cadence — YouTube Downloader')
-        self.resize(682, 615)
+        self.setWindowTitle('Cadence — Media Downloader')
+        self.resize(682, 642)
         self.setMinimumWidth(610)
         self.settings = QSettings('Cadence', 'Audio')
         self.worker = None
+        self.source = None
+        self.restore_video = False
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         self.cover = Cover()
@@ -114,7 +117,7 @@ class Window(QWidget):
         header = QVBoxLayout(self.cover)
         header.setContentsMargins(32, 24, 0, 28)
         header.addWidget(QLabel('Cadence', objectName='title'))
-        header.addWidget(QLabel('YouTube audio and video', objectName='subtitle'))
+        header.addWidget(QLabel('Universal media downloader', objectName='subtitle'))
         layout.addWidget(self.cover)
         body = QVBoxLayout()
         body.setContentsMargins(32, 20, 32, 24)
@@ -127,12 +130,14 @@ class Window(QWidget):
                 line.addWidget(widget)
             body.addLayout(line)
 
-        body.addWidget(QLabel('Video link', objectName='heading'))
-        self.link = QLineEdit(placeholderText='Paste a YouTube URL')
+        self.source_label = QLabel(objectName='source', alignment=Qt.AlignRight | Qt.AlignVCenter)
+        row(QLabel('Media link', objectName='heading'), self.source_label)
+        self.link = QLineEdit(placeholderText='Paste a link to a video, post or track')
         self.link.setClearButtonEnabled(True)
         self.link.returnPressed.connect(self.start)
         self.paste = QPushButton('Paste', clicked=self.clipboard)
         row(self.link, self.paste)
+        body.addWidget(QLabel('   ·   '.join(engine.PLATFORMS), objectName='muted'))
         body.addSpacing(6)
         self.modes = QButtonGroup(self)
         self.audio = QPushButton('Audio  ·  MP3', checkable=True)
@@ -154,7 +159,7 @@ class Window(QWidget):
         self.limit.setMinimumWidth(175)
         self.rate.setMinimumWidth(175)
         self.chrome = QCheckBox('Use Chrome cookies')
-        self.chrome.setToolTip('Use your local Chrome session for videos requiring sign-in.')
+        self.chrome.setToolTip('Use your local Chrome session for media requiring sign-in.')
         row(self.quality, self.rate, self.limit, self.chrome)
         body.addSpacing(6)
         body.addWidget(QLabel('Save to', objectName='heading'))
@@ -175,12 +180,31 @@ class Window(QWidget):
         self.controls = [self.link, self.paste, self.change, self.chrome, self.rate,
                          self.audio, self.video, self.limit]
         self.video.toggled.connect(self.set_mode)
+        self.link.textChanged.connect(self.detect_source)
         if self.settings.value('mode') == 'mp4':
             self.video.setChecked(True)
         else:
             self.audio.setChecked(True)
             self.set_mode(False)
         self.link.setFocus()
+
+    def detect_source(self, text):
+        link = engine.parse_link(text.strip())
+        if self.source and (not link or self.source.platform != link.platform):
+            self.chrome.setChecked(False)
+        self.source = link
+        audio_only = bool(link and link.audio_only)
+        if audio_only and self.video.isChecked():
+            self.restore_video = True
+            self.audio.setChecked(True)
+        self.video.setEnabled(not audio_only)
+        self.video.setToolTip('SoundCloud is audio only' if audio_only else '')
+        if not audio_only and self.restore_video:
+            self.restore_video = False
+            self.video.setChecked(True)
+        self.source_label.setText('SoundCloud  ·  Audio only' if audio_only
+                                  else link.platform if link else '')
+        self.update_status(0, 'Ready')
 
     def set_mode(self, video):
         self.cover.video = video
@@ -190,7 +214,7 @@ class Window(QWidget):
         self.quality.setText('Max resolution' if video else 'Audio bitrate')
         self.quality.setBuddy(self.limit if video else self.rate)
         self.folder_key = 'videoFolder' if video else 'folder'
-        default = 'Videos/YouTube Videos' if video else 'Music/YouTube Audio'
+        default = 'Videos/Cadence' if video else 'Music/Cadence'
         self.folder = Path(self.settings.value(self.folder_key, str(Path.home()/default)))
         self.show_folder()
         self.action.setText('Download MP4' if video else 'Download MP3')
@@ -231,8 +255,8 @@ class Window(QWidget):
         if self.worker:
             return
         url = self.link.text().strip()
-        if not engine.valid_url(url):
-            self.update_status(0, 'Enter a valid YouTube video link.')
+        if not self.source:
+            self.update_status(0, 'Paste a direct media link from one of the listed sites.')
             self.link.setFocus()
             return
         for control in self.controls:
@@ -241,7 +265,7 @@ class Window(QWidget):
         self.settings.setValue('videoLimit', self.limit.currentData())
         self.settings.setValue('mode', 'mp4' if self.video.isChecked() else 'mp3')
         self.action.setText('Cancel download')
-        self.update_status(-1, 'Reading video details…')
+        self.update_status(-1, f'Reading {self.source.platform} details…')
         self.worker = Worker(url, self.folder, self.rate.currentData(), self.chrome.isChecked(),
                              video_limit=self.limit.currentData() if self.video.isChecked() else None)
         self.worker.progress.connect(self.update_status)
@@ -261,6 +285,7 @@ class Window(QWidget):
         worker.deleteLater()
         for control in self.controls + [self.action]:
             control.setEnabled(True)
+        self.video.setEnabled(not self.source.audio_only)
         self.action.setText('Download MP4' if self.video.isChecked() else 'Download MP3')
         if worker.error:
             self.update_status(0, 'Download failed')

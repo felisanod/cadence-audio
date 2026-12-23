@@ -47,6 +47,21 @@ class VideoTest(unittest.TestCase):
                 reopened = dwn.Window()
                 self.assertTrue(reopened.video.isChecked())
                 self.assertEqual(reopened.limit.currentData(), 480)
+                reopened.link.setText('https://x.com/someone/status/123456')
+                reopened.chrome.setChecked(True)
+                reopened.link.setText('https://soundcloud.com/artist/track')
+                self.assertFalse(reopened.chrome.isChecked())
+                self.assertTrue(reopened.audio.isChecked())
+                self.assertFalse(reopened.video.isEnabled())
+                with patch.object(dwn.Worker, 'start'):
+                    reopened.start()
+                    self.assertIsNone(reopened.worker.video_limit)
+                    reopened.done()
+                    self.assertFalse(reopened.video.isEnabled())
+                reopened.link.setText('https://instagram.com/reel/Abc123/')
+                self.assertTrue(reopened.video.isEnabled())
+                self.assertTrue(reopened.video.isChecked())
+                self.assertEqual(reopened.source_label.text(), 'Instagram')
                 reopened.close()
 
     def test_resolution_limits(self):
@@ -83,6 +98,16 @@ class VideoTest(unittest.TestCase):
                 base = f'http://127.0.0.1:{server.server_port}/'
 
                 def extract(ydl, url, download):
+                    if 'facebook.com/' in url or 'instagram.com/' in url:
+                        silent = 'instagram.com/' in url
+                        stream = {'url': base + ('picture.mp4' if silent else 'combined.mp4'),
+                                  'format_id': 'sd'}
+                        if silent:
+                            stream['acodec'] = 'none'
+                        return ydl.process_ie_result({
+                            'id': 'post', 'title': 'Shared clip', 'extractor': 'test',
+                            'webpage_url': url, 'extractor_key': 'Test', 'formats': [stream],
+                        }, download=download)
                     return ydl.process_ie_result({
                         'id': 'sample', 'title': 'Test Clip', 'extractor': 'test',
                         'webpage_url': url, 'extractor_key': 'Test',
@@ -95,8 +120,8 @@ class VideoTest(unittest.TestCase):
                                  format_id='251'),
                         ]}, download=download)
 
-                def run(limit):
-                    return engine.download('https://youtu.be/sample', folder, 192, False,
+                def run(limit, url='https://youtu.be/sample'):
+                    return engine.download(url, folder, 192, False,
                                            lambda *args: None, lambda: None, video_limit=limit)
 
                 with patch.object(engine.yt_dlp.YoutubeDL, 'extract_info', extract):
@@ -111,6 +136,16 @@ class VideoTest(unittest.TestCase):
                                                capture_output=True, text=True, check=True)
                         self.assertIn(f'x{expected}', probe.stderr)
                     self.assertTrue(result.name.endswith('(2).mp4'))
+                    facebook = 'https://www.facebook.com/watch/?v=12345'
+                    instagram = 'https://instagram.com/reel/ABC123/'
+                    self.assertIn('[360p].mp4', run(1080, facebook).name)
+                    with self.assertRaisesRegex(ValueError, 'above your 240p limit'):
+                        run(240, facebook)
+                    result = run(1080, instagram)
+                    self.assertIn('[720p] [silent].mp4', result.name)
+                    self.assertEqual(engine.probe_video(result), (720, False))
+                    with self.assertRaisesRegex(ValueError, 'no audio'):
+                        run(None, instagram)
                     self.assertFalse(list(folder.glob('.cadence-*')))
 
 

@@ -1,11 +1,11 @@
 [Desktop Entry]
 Type=Application
 Name=Cadence
-GenericName=YouTube Audio and Video Downloader
-Comment=Save YouTube audio as MP3 or video as MP4
+GenericName=Media Downloader
+Comment=Save audio as MP3 or video as MP4 from supported media sites
 Exec=/usr/bin/cadence
 Icon=cadence
 Terminal=false
 Categories=AudioVideo;
-Keywords=Music;YouTube;Download;MP3;MP4;Video;
+Keywords=Music;YouTube;TikTok;Instagram;Facebook;Twitter;SoundCloud;Download;MP3;MP4;Video;
 StartupWMClass=cadence

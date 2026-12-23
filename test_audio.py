@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
 from mutagen.id3 import ID3
+from yt_dlp.extractor.soundcloud import SoundcloudIE
 
 import engine
 
@@ -75,11 +76,15 @@ class AudioTest(unittest.TestCase):
             with http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler) as server:
                 threading.Thread(target=server.serve_forever, daemon=True).start()
                 try:
-                    url = f'http://127.0.0.1:{server.server_port}/tone.wav'
-                    with patch.object(engine, 'valid_url', return_value=True):
+                    stream = f'http://127.0.0.1:{server.server_port}/tone.wav'
+                    url = 'https://soundcloud.com/example/tone'
+                    with patch.object(SoundcloudIE, 'extract', side_effect=lambda _: {
+                            'id': '1234', 'title': 'Tone', 'uploader': 'Example',
+                            'url': stream, 'vcodec': 'none', 'acodec': 'pcm_s16le'}):
                         def run():
-                            return engine.download(url, folder, 192, False, print, lambda: None)
+                            return engine.download(url, folder, 192, False, Mock(), lambda: None)
                         first, second = run(), run()
+                        self.assertEqual(str(ID3(first)['TPE1']), 'Example')
                         self.assertNotEqual(first, second)
                         self.assertGreater(first.stat().st_size, 20000)
                         self.assertEqual(first.read_bytes(), second.read_bytes())

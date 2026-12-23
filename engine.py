@@ -5,27 +5,88 @@ import shutil
 import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from urllib.parse import urlsplit
+from typing import NamedTuple
+from urllib.parse import parse_qs, urlsplit
 
 import yt_dlp
+from yt_dlp.extractor import get_info_extractor
 from mutagen import MutagenError
 from mutagen.id3 import APIC, Frames, ID3, USLT
 
 ROOT = Path(__file__).resolve().parent
 DENO = ROOT / 'bin/deno'
 VIDEO_RESOLUTIONS = (2160, 1440, 1080, 720, 480, 360, 240, 144)
+PLATFORMS = {
+    'YouTube': ('youtube.com', 'www.youtube.com', 'music.youtube.com', 'm.youtube.com',
+                'youtu.be', 'www.youtu.be'),
+    'TikTok': ('tiktok.com', 'www.tiktok.com', 'm.tiktok.com', 'vm.tiktok.com', 'vt.tiktok.com'),
+    'Instagram': ('instagram.com', 'www.instagram.com'),
+    'Facebook': ('facebook.com', 'www.facebook.com', 'm.facebook.com', 'web.facebook.com',
+                 'fb.watch'),
+    'X': ('x.com', 'www.x.com', 'mobile.x.com', 'twitter.com', 'www.twitter.com',
+          'mobile.twitter.com'),
+    'SoundCloud': ('soundcloud.com', 'www.soundcloud.com', 'm.soundcloud.com',
+                   'on.soundcloud.com'),
+}
+EXTRACTORS = {
+    'TikTok': ('TikTok', 'TikTokVM'),
+    'Instagram': ('Instagram',),
+    'Facebook': ('Facebook', 'FacebookReel'),
+    'X': ('Twitter',),
+    'SoundCloud': ('Soundcloud',),
+}
+ARTWORK_DOMAINS = ('ytimg.com', 'ggpht.com', 'googleusercontent.com', 'sndcdn.com',
+                   'twimg.com', 'fbcdn.net', 'cdninstagram.com', 'tiktokcdn.com',
+                   'tiktokcdn-us.com', 'tiktokcdn-eu.com')
+
+
+class MediaLink(NamedTuple):
+    platform: str
+    url: str
+
+    @property
+    def audio_only(self):
+        return self.platform == 'SoundCloud'
+
+
+def parse_link(url):
+    """Identify a single media link locally, without requesting the page."""
+    if any(c.isspace() or ord(c) < 32 for c in url) or '\\' in url:
+        return None
+    try:
+        u = urlsplit(url)
+        host = u.hostname
+        if (u.scheme not in ('https', 'http') or u.username is not None
+                or u.port is not None or not u.path.strip('/')):
+            return None
+    except ValueError:
+        return None
+    site = next((name for name, hosts in PLATFORMS.items() if host in hosts), None)
+    if not site:
+        return None
+    if host in ('tiktok.com', 'm.tiktok.com'):
+        host = 'www.tiktok.com'
+    if site == 'SoundCloud':
+        u = u._replace(path=u.path.rstrip('/'), fragment='')
+    link = MediaLink(site, u._replace(netloc=host).geturl())
+    if site == 'YouTube':
+        # Keep watch links with playlist parameters in single-video mode.
+        if host.endswith('youtu.be'):
+            return link if re.fullmatch(r'/[\w-]+/?', u.path) else None
+        if u.path.rstrip('/') == '/watch' and parse_qs(u.query).get('v'):
+            return link
+        return link if get_info_extractor('Youtube').suitable(link.url) else None
+    # These share URLs redirect to the canonical post or track on the site.
+    if host in ('fb.watch', 'on.soundcloud.com') or (
+            site in ('Instagram', 'Facebook') and re.match(r'/share/(?:v|r|p|reel)/[^/]+', u.path)):
+        return link
+    if any(get_info_extractor(key).suitable(link.url) for key in EXTRACTORS[site]):
+        return link
+    return None
 
 
 def valid_url(url):
-    try:
-        u = urlsplit(url)
-        host = u.hostname or ''
-        return (u.scheme in ('http', 'https') and not u.username
-                and host in ('youtube.com', 'www.youtube.com', 'music.youtube.com',
-                             'm.youtube.com', 'youtu.be', 'www.youtu.be')
-                and bool(u.path.strip('/')) and not any(c.isspace() for c in url))
-    except ValueError:
-        return False
+    return parse_link(url) is not None
 
 
 def converter():
@@ -67,8 +128,10 @@ def track_tags(info):
         channel = value('channel', 'uploader')
         if channel.endswith(' - Topic'):
             artist = channel.removesuffix(' - Topic')
+        elif info.get('extractor_key') == 'Soundcloud':
+            artist = value('uploader')
     tags = {'TIT2': title, 'TPE1': artist, 'TALB': value('album'),
-            'TPE2': value('album_artist'), 'TCON': value('genres', 'genre')}
+            'TPE2': value('album_artists', 'album_artist'), 'TCON': value('genres', 'genre')}
     year = value('release_year', 'release_date')[:4]
     if re.fullmatch(r'[1-9]\d{3}', year):
         tags['TDRC'] = year
@@ -85,8 +148,9 @@ def cover_image(ydl, info):
         return None
     try:
         parsed = urlsplit(url)
-        if parsed.scheme != 'https' or not (parsed.hostname or '').endswith(
-                ('.ytimg.com', '.ggpht.com', '.googleusercontent.com')):
+        host = parsed.hostname or ''
+        if (parsed.scheme != 'https' or parsed.username is not None or parsed.port is not None
+                or not any(host == domain or host.endswith('.' + domain) for domain in ARTWORK_DOMAINS)):
             return None
         limit = 5 * 1024 * 1024
         with ydl.urlopen(url) as response:
@@ -153,16 +217,17 @@ def resolution(fmt):
     return min((n for n in (fmt.get('height'), fmt.get('width')) if n), default=0)
 
 
-def video_formats(formats, limit):
+def video_formats(formats, limit, *, allow_silent=False):
     """Choose one combined stream or a video and its separate soundtrack."""
     # yt-dlp orders streams from worst to best. Keep its preference for language
     # and quality when multiple streams have the same resolution and codec.
     ranked = list(reversed(formats))
     audio = next((f for f in ranked if f.get('vcodec') == 'none'
                   and f.get('acodec') != 'none'), None)
+    silent = allow_silent and all(f.get('acodec') == 'none' for f in ranked)
     candidates = [f for f in ranked if f.get('vcodec') != 'none'
-                  and (not limit or 0 < resolution(f) <= limit)
-                  and (f.get('acodec') != 'none' or audio)]
+                  and (not limit or resolution(f) <= limit)
+                  and (f.get('acodec') != 'none' or audio or silent)]
     if not candidates:
         if limit:
             raise ValueError(f'No video with sound available up to {limit}p. '
@@ -174,10 +239,22 @@ def video_formats(formats, limit):
                 (fmt.get('vcodec') or '').startswith(('avc', 'h264')))
 
     video = max(candidates, key=preference)
-    return [video, audio] if video.get('acodec') == 'none' else [video]
+    return [video, audio] if audio and video.get('acodec') == 'none' else [video]
 
 
-def save_video(streams, target, title, check):
+def probe_video(path):
+    """Read stream headers with bundled FFmpeg when a post omits media details."""
+    result = subprocess.run(
+        [converter(), '-nostdin', '-v', 'error', '-i', path, '-map', '0:v:0',
+         '-map', '0:a:0?', '-frames:v', '1', '-frames:a', '1', '-c', 'copy',
+         '-f', 'framecrc', '-'], capture_output=True, text=True, timeout=15)
+    dimensions = re.search(r'#dimensions 0: (\d+)x(\d+)', result.stdout)
+    if result.returncode or not dimensions:
+        raise ValueError('Could not read the video. Try a direct link to a video post.')
+    return min(map(int, dimensions.groups())), '#media_type 1: audio' in result.stdout
+
+
+def save_video(streams, target, title, check, *, silent=False):
     # Download each stream separately so cancellation also works during muxing.
     command = [converter(), '-nostdin', '-loglevel', 'error']
     for stream in streams:
@@ -185,24 +262,37 @@ def save_video(streams, target, title, check):
     audio_codec = streams[-1].get('acodec') or ''
     audio_args = (['-c:a', 'copy'] if audio_codec.startswith(('mp4a', 'aac'))
                   else ['-c:a', 'aac', '-b:a', '192k'])
-    command.extend(['-map', '0:v:0', '-map', f'{len(streams)-1}:a:0',
-                    '-c:v', 'copy', *audio_args, '-movflags', '+faststart',
+    command.extend(['-map', '0:v:0', '-c:v', 'copy'])
+    if not silent:
+        command.extend(['-map', f'{len(streams)-1}:a:0', *audio_args])
+    command.extend(['-movflags', '+faststart',
                     '-metadata', f'title={title}', target])
     run_ffmpeg(command, check)
 
 
 def download(url, folder, rate, chrome, update, check, *, video_limit=None):
-    if not valid_url(url):
-        raise ValueError('Enter a YouTube video link.')
+    link = parse_link(url)
+    if not link:
+        raise ValueError('Paste a supported link to a video, post or track.')
     # None keeps the original MP3 mode. Zero means unrestricted video.
     video = video_limit is not None
+    if video and link.audio_only:
+        raise ValueError('SoundCloud tracks are available as MP3 only.')
     folder.mkdir(parents=True, exist_ok=True)
     selected = []
 
     def select_video(ctx):
         check()
-        selected[:] = video_formats(ctx['formats'], video_limit)
+        selected[:] = video_formats(ctx['formats'], video_limit,
+                                    allow_silent=link.platform != 'YouTube')
         return selected
+
+    def select_audio(ctx):
+        check()
+        choices = [f for f in reversed(ctx['formats']) if f.get('acodec') != 'none']
+        if not choices:
+            raise ValueError('This post has no audio track. Choose Video · MP4 instead.')
+        return [next((f for f in choices if f.get('vcodec') == 'none'), choices[0])]
 
     def progress(data):
         check()
@@ -222,34 +312,43 @@ def download(url, folder, rate, chrome, update, check, *, video_limit=None):
             update(percent, label + (f'   ·   {speed / 1048576:.1f} MB/s' if speed else ''))
 
     with TemporaryDirectory(dir=folder, prefix='.cadence-') as tmp:
-        name = '%(title).150B [%(id)s]'
-        opts = dict(format=select_video if video else 'bestaudio/best', paths={'home': tmp},
+        name = '%(title).150B [%(id).64B]'
+        opts = dict(format=select_video if video else select_audio, paths={'home': tmp},
                     outtmpl='stream-%(format_id)s.%(ext)s' if video else name + '.%(ext)s',
                     noplaylist=True,
-                    playlistend=1, quiet=True, noprogress=True, no_color=True,
+                    playlist_items='1', quiet=True, noprogress=True, no_color=True,
                     socket_timeout=15, retries=3, fixup='never', ffmpeg_location=str(converter()),
                     js_runtimes={'deno': {'path': str(DENO)}}, progress_hooks=[progress])
         if chrome:
             opts['cookiesfrombrowser'] = ('chrome',)
         with yt_dlp.YoutubeDL(opts) as ydl:
-            info = ydl.extract_info(url, download=True)
+            info = ydl.extract_info(link.url, download=True)
             check()
-            if 'entries' in info:
-                info = next(iter(info['entries']))
+            while info and 'entries' in info:
+                info = next(iter(info['entries'] or []), None)
+            if not info or not info.get('requested_downloads'):
+                raise ValueError(f'No downloadable media found. Try a direct {link.platform} link.')
             streams = info['requested_downloads']
             if video:
                 stem = Path(ydl.prepare_filename(info, outtmpl=name + '.mp4')).stem
                 size = resolution(selected[0])
-                if size:
-                    stem += f' [{size}p]'
             else:
                 update(-1, 'Fetching cover art…')
                 cover = cover_image(ydl, info)
         check()
         if video:
-            update(-1, 'Preparing MP4 with audio…')
+            silent = False
+            if not size or (len(streams) == 1 and selected[0].get('acodec') in (None, 'none')):
+                update(-1, 'Checking video details…')
+                size, has_audio = probe_video(streams[0]['filepath'])
+                silent = len(streams) == 1 and not has_audio
+                if video_limit and size > video_limit:
+                    raise ValueError(f'This video is {size}p, above your {video_limit}p limit. '
+                                     'Choose a higher limit or Best available.')
+            stem += f' [{size}p]' + (' [silent]' if silent else '')
+            update(-1, 'Saving silent MP4…' if silent else 'Preparing MP4 with audio…')
             output = Path(tmp) / 'converted.mp4'
-            save_video(streams, output, info['title'], check)
+            save_video(streams, output, info['title'], check, silent=silent)
         else:
             src = Path(streams[0]['filepath'])
             stem = src.stem
