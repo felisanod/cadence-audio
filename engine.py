@@ -9,7 +9,9 @@ from typing import NamedTuple
 from urllib.parse import parse_qs, urlsplit
 
 import yt_dlp
+from yt_dlp.cookies import CookieLoadError
 from yt_dlp.extractor import get_info_extractor
+from yt_dlp.utils import DownloadError
 from mutagen import MutagenError
 from mutagen.id3 import APIC, Frames, ID3, USLT
 
@@ -23,8 +25,8 @@ PLATFORMS = {
     'Instagram': ('instagram.com', 'www.instagram.com'),
     'Facebook': ('facebook.com', 'www.facebook.com', 'm.facebook.com', 'web.facebook.com',
                  'fb.watch'),
-    'X': ('x.com', 'www.x.com', 'mobile.x.com', 'twitter.com', 'www.twitter.com',
-          'mobile.twitter.com'),
+    'X': ('x.com', 'www.x.com', 'm.x.com', 'mobile.x.com', 'twitter.com', 'www.twitter.com',
+          'm.twitter.com', 'mobile.twitter.com'),
     'SoundCloud': ('soundcloud.com', 'www.soundcloud.com', 'm.soundcloud.com',
                    'on.soundcloud.com'),
 }
@@ -68,6 +70,13 @@ def parse_link(url):
         host = 'www.tiktok.com'
     if site == 'SoundCloud':
         u = u._replace(path=u.path.rstrip('/'), fragment='')
+    if site == 'X':
+        # yt-dlp accepts a matching URL prefix. Don't let a malformed media
+        # number silently fall back to a different video in the same post.
+        if not re.fullmatch(r'/(?:i/web/status|[^/]+/status|statuses)/[0-9]+'
+                            r'(?:/(?:video|photo)/[1-9][0-9]*)?/?', u.path):
+            return None
+        u = u._replace(query='', fragment='')
     link = MediaLink(site, u._replace(netloc=host).geturl())
     if site == 'YouTube':
         # Keep watch links with playlist parameters in single-video mode.
@@ -87,6 +96,40 @@ def parse_link(url):
 
 def valid_url(url):
     return parse_link(url) is not None
+
+
+def x_error_message(error, chrome):
+    """Explain known X failures and preserve unrecognized downloader errors."""
+    message = str(error).lower()
+    if isinstance(error, CookieLoadError) or 'failed to load cookies' in message:
+        return ('Cadence could not read your Chrome session. Check your Chrome profile '
+                'or turn off “Use Chrome cookies” for a public post.')
+    if isinstance(error, TimeoutError) or any(term in message for term in (
+            'timed out', 'timeout', 'connection refused', 'network is unreachable',
+            'name resolution', 'failed to resolve', 'connection reset')):
+        return ('Cadence couldn’t connect to X or its media servers. '
+                'Check whether the post plays in your browser and try again later.')
+    if 'http error 429' in message or 'rate limit' in message or 'rate-limit' in message:
+        return 'X is limiting requests. Wait a while before trying again.'
+    if 'protected tweet' in message or 'private account' in message:
+        return ('This X post is protected. Only an account that can already view the post '
+                'can access it. Check the post in Chrome before using Chrome cookies.')
+    if any(term in message for term in ('sign in', 'log in', 'requires authentication',
+                                        'not authorized', 'login required', 'http error 401')):
+        if chrome:
+            return 'X requires sign-in. Check that the post opens in your signed-in Chrome profile.'
+        return ('X requires sign-in. If you can view the post in Chrome, '
+                'enable “Use Chrome cookies” and try again.')
+    if 'no video could be found' in message or 'is not a video' in message:
+        return 'No video was found at this X link. Select a post or attachment containing video.'
+    if re.search(r'video #\d+ is unavailable', message):
+        return 'That video number is unavailable. Copy the link to an existing video in the post.'
+    if any(term in message for term in ('tweet is unavailable', 'tweet was deleted',
+                                        'tweet not found', 'http error 404')):
+        return 'This X post or its media is unavailable. Check the original link in your browser.'
+    if 'http error 403' in message:
+        return 'X denied access to the media. Check that you can play the post in your browser.'
+    return None
 
 
 def converter():
@@ -322,7 +365,13 @@ def download(url, folder, rate, chrome, update, check, *, video_limit=None):
         if chrome:
             opts['cookiesfrombrowser'] = ('chrome',)
         with yt_dlp.YoutubeDL(opts) as ydl:
-            info = ydl.extract_info(link.url, download=True)
+            try:
+                info = ydl.extract_info(link.url, download=True)
+            except (DownloadError, CookieLoadError, TimeoutError) as exc:
+                message = x_error_message(exc, chrome) if link.platform == 'X' else None
+                if message:
+                    raise ValueError(message) from exc
+                raise
             check()
             while info and 'entries' in info:
                 info = next(iter(info['entries'] or []), None)

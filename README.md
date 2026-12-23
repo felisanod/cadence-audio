@@ -8,10 +8,16 @@ Cadence saves individual media links as MP3 audio or MP4 video on amd64 Debian d
 | TikTok | Video or shared video link |
 | Instagram | Reel or video post |
 | Facebook | Watch video, Reel or video post |
-| X (Twitter) | Post containing a video |
+| X (Twitter) · Experimental | Post containing a video or a link to a specific video in the post |
 | SoundCloud | Individual track, MP3 only |
 
-Use a direct link if a share link fails to redirect. For multi-item posts, Cadence requests the first item only. Availability depends on the site, network, sign-in requirements and the bundled yt-dlp version.
+Use a direct link if a share link fails to redirect. For multi-item posts, Cadence requests the first item by default. Availability depends on the site, network, sign-in requirements and the bundled yt-dlp version.
+
+### X (Twitter)
+
+Paste a post URL from `x.com` or `twitter.com`. To select a specific video, copy its link including the attachment number, for example `/status/123456/video/2`. Text and photo posts without playable media cannot be converted to MP3 or MP4.
+
+If X asks for sign-in, verify that you can play the post in Chrome before enabling **Use Chrome cookies**. Cookies are optional and cannot fix a connection timeout. If Cadence cannot reach X, check whether the post plays in a browser on the same network and try again later.
 
 - **Audio · MP3** starts at 192 kbps and defaults to `~/Music/Cadence`. SoundCloud links automatically select this mode.
 - **Video · MP4** starts at 1080p and defaults to `~/Videos/Cadence`. Choose 144p, 240p, 360p, 480p, 720p, 1080p, 1440p, 2160p (4K), or **Best available**.

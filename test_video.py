@@ -48,6 +48,7 @@ class VideoTest(unittest.TestCase):
                 self.assertTrue(reopened.video.isChecked())
                 self.assertEqual(reopened.limit.currentData(), 480)
                 reopened.link.setText('https://x.com/someone/status/123456')
+                self.assertIn('Experimental', reopened.source_label.text())
                 reopened.chrome.setChecked(True)
                 reopened.link.setText('https://soundcloud.com/artist/track')
                 self.assertFalse(reopened.chrome.isChecked())

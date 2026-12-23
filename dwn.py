@@ -202,8 +202,12 @@ class Window(QWidget):
         if not audio_only and self.restore_video:
             self.restore_video = False
             self.video.setChecked(True)
-        self.source_label.setText('SoundCloud  ·  Audio only' if audio_only
-                                  else link.platform if link else '')
+        label = link.platform if link else ''
+        if audio_only:
+            label += '  ·  Audio only'
+        elif label == 'X':
+            label += '  ·  Experimental'
+        self.source_label.setText(label)
         self.update_status(0, 'Ready')
 
     def set_mode(self, video):
