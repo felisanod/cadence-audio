@@ -32,3 +32,7 @@ sudo apt install ./dist/cadence-audio_1.0.0_amd64.deb
 ```
 
 Launch Cadence from the application menu or run `cadence`. The package includes Python, PyQt5/Qt, yt-dlp, EJS, Deno and FFmpeg with LAME. It uses the desktop's shared libraries and file manager. YouTube downloads require network access and may require sign-in.
+
+## Automatic MP3 tags
+
+New downloads use YouTube's track, artist, album, album artist, release year, genre, track and disc numbers, and lyrics when supplied. Cadence embeds the video thumbnail as cover art when available. Missing fields stay blank, except that Cadence can infer artist and title from an “Artist – Song” video title or artist from a “– Topic” channel. It strips common promotional suffixes from fallback titles. File names and existing downloads stay unchanged.

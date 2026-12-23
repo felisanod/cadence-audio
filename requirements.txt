@@ -1,3 +1,4 @@
 PyQt5-sip
 yt-dlp[default]==2026.12.12
 SecretStorage
+mutagen==1.48.1
