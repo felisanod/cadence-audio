@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")"
-version=1.2.0
+version=$(cat VERSION)
 mkdir -p build
 runtime=$(dirname "$(dirname "$(venv/bin/uv python find --managed-python 3.12)")")
 stage=$(mktemp -d "$PWD/build/cadence.XXXXXX")

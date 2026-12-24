@@ -1,14 +1,35 @@
 import math
+import os
 import sys
 from pathlib import Path
 
-from PyQt5.QtCore import Qt, QThread, pyqtSignal, QSettings, QUrl, QPointF, QTimer
+from PyQt5.QtCore import (Qt, QThread, pyqtSignal, QSettings, QUrl, QPointF,
+                          QTimer, QStandardPaths, QDir)
 from PyQt5.QtGui import QPainter, QColor, QPen, QIcon, QDesktopServices, QPolygonF
 from PyQt5.QtWidgets import (QApplication, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QPushButton, QLineEdit, QComboBox, QCheckBox, QFileDialog,
     QProgressBar, QMessageBox, QSizePolicy, QButtonGroup)
 
+# pythonw has no console. Libraries such as yt-dlp still expect file objects.
+if __name__ == '__main__' and sys.platform == 'win32':
+    os.environ.setdefault('DENO_NO_UPDATE_CHECK', '1')
+    if sys.stdout is None:
+        sys.stdout = open(os.devnull, 'w', encoding='utf-8')
+    if sys.stderr is None:
+        sys.stderr = open(os.devnull, 'w', encoding='utf-8')
+
 import engine
+
+QDir.addSearchPath('cadence', str(engine.ROOT))
+
+
+def default_folder(video):
+    if sys.platform == 'win32':
+        location = QStandardPaths.MoviesLocation if video else QStandardPaths.MusicLocation
+        folder = QStandardPaths.writableLocation(location)
+        if folder:
+            return Path(folder) / 'Cadence'
+    return Path.home() / ('Videos' if video else 'Music') / 'Cadence'
 
 
 class Cancelled(Exception):
@@ -86,7 +107,7 @@ QPushButton, QComboBox, QLineEdit { background:white; border:1px solid #cddad4;
  border-radius:8px; padding:0 14px; min-height:42px; }
 QPushButton { font-weight:bold; }
 QComboBox::drop-down { border:none; width:30px; }
-QComboBox::down-arrow { image:url(arrow.svg); width:14px; height:14px; }
+QComboBox::down-arrow { image:url(cadence:arrow.svg); width:14px; height:14px; }
 QPushButton:hover { background:#e1f2e9; }
 QPushButton:checked { background:#dbf5e8; color:#105440; border:2px solid #228668; }
 QPushButton:focus, QLineEdit:focus, QComboBox:focus { border:2px solid #228668; }
@@ -218,8 +239,7 @@ class Window(QWidget):
         self.quality.setText('Max resolution' if video else 'Audio bitrate')
         self.quality.setBuddy(self.limit if video else self.rate)
         self.folder_key = 'videoFolder' if video else 'folder'
-        default = 'Videos/Cadence' if video else 'Music/Cadence'
-        self.folder = Path(self.settings.value(self.folder_key, str(Path.home()/default)))
+        self.folder = Path(self.settings.value(self.folder_key, str(default_folder(video))))
         self.show_folder()
         self.action.setText('Download MP4' if video else 'Download MP3')
         self.update_status(0, 'Ready')
@@ -313,7 +333,7 @@ if __name__ == '__main__':
     app = QApplication(sys.argv)
     app.setStyle('Fusion')
     app.setPalette(app.style().standardPalette())
-    app.setStyleSheet(STYLE)
+    app.setStyleSheet(STYLE.replace('DejaVu Sans', 'Segoe UI') if sys.platform == 'win32' else STYLE)
     app.setWindowIcon(QIcon(str(engine.ROOT/'cadence.svg')))
     window = Window()
     window.show()

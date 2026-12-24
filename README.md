@@ -1,6 +1,6 @@
 # Cadence
 
-Cadence saves individual media links as MP3 audio or MP4 video on amd64 Debian desktops. Paste a link and check the detected site above the field. Choose a mode and quality, then press Enter in the link field or click the download button.
+Cadence saves individual media links as MP3 audio or MP4 video on Windows 10/11 x64 and Debian amd64. Paste a link and check the detected site above the field. Choose a mode and quality, then press Enter in the link field or click the download button.
 
 | Site | Link to paste |
 | --- | --- |
@@ -26,14 +26,43 @@ Cadence uses the highest available resolution at or below your limit, without up
 
 Cadence remembers separate quality and folder choices for audio and video. Previously selected folders stay in use. Chrome session access is optional and resets on launch or when you switch sites.
 
+## Install Cadence
+
+Both installers bundle Python, PyQt5/Qt, yt-dlp, EJS, Deno and FFmpeg. No separate Python or media tools are needed.
+
+### Windows 10 and 11 (x64)
+
+Run `Cadence-1.3.0-Setup-x64.exe`. Setup installs Cadence for your account under `%LOCALAPPDATA%\Programs\Cadence` and adds Start menu and desktop shortcuts. Current test builds are unsigned. You can check the SHA-256 hash against the companion `.sha256` file using PowerShell.
+
+```powershell
+Get-FileHash .\Cadence-1.3.0-Setup-x64.exe -Algorithm SHA256
+```
+
+Your Windows Music and Videos folders each get a `Cadence` subfolder when you first save a file there. Close the app before updating or uninstalling. To remove the app, find Cadence under **Settings → Apps** and choose **Uninstall**. This keeps your downloads and preferences.
+
+### Debian (amd64)
+
+From the folder containing the package, run the following command.
+
+```sh
+sudo apt install ./cadence-audio_1.3.0_amd64.deb
+```
+
+Launch Cadence from the application menu or run `cadence`. The Debian package uses the desktop's shared libraries and file manager.
+
 ## Develop
 
-Clone the repository and install the build prerequisites on Debian.
+Clone the repository and switch to the shared desktop branch.
 
 ```sh
 git clone https://github.com/felisanod/cadence-audio.git
 cd cadence-audio
 git switch desktop
+```
+
+### Build on Debian
+
+```sh
 sudo apt install python3-venv curl openssl unzip dpkg
 ./prepare.sh
 ./build-deb.sh
@@ -42,21 +71,28 @@ sudo apt install python3-venv curl openssl unzip dpkg
 Preparation downloads the runtime dependencies, including Deno and FFmpeg. The package build then runs offline. For development, extract the package once and run the current source using its private Python environment.
 
 ```sh
-dpkg-deb -x dist/cadence-audio_1.2.0_amd64.deb build/check
+dpkg-deb -x "dist/cadence-audio_$(cat VERSION)_amd64.deb" build/check
 python_app=build/check/opt/cadence/runtime/bin/python3.12
 "$python_app" -m unittest discover -v
 "$python_app" dwn.py
 ```
 
-Edit `dwn.py` for the Qt interface and `engine.py` for downloading and conversion. Run the tests before opening a pull request. Work on a branch created with `git switch -c feature/your-change` and push it with `git push -u origin HEAD`. Keep generated dependencies and installers out of Git.
+### Build the Windows installer
 
-## Install a local build
+Use Python 3.11 or later, uv and NSIS 3. On Windows, install NSIS to its default location or put `makensis.exe` on PATH. From the repository root, run the following commands.
 
-```sh
-sudo apt install ./dist/cadence-audio_1.2.0_amd64.deb
+```powershell
+python -m pip install uv==0.14.0
+python windows/build.py
 ```
 
-Launch Cadence from the application menu or run `cadence`. The package includes Python, PyQt5/Qt, yt-dlp, EJS, Deno and FFmpeg with LAME. It uses the desktop's shared libraries and file manager.
+The build downloads the Windows x64 runtime and writes the installer and its checksum to `dist/`. You can also build it from Linux using `python3 windows/build.py` with uv and makensis on PATH. Both packages read their version from `VERSION`.
+
+### Test and contribute
+
+Edit `dwn.py` for the Qt interface and `engine.py` for downloading and conversion. Run the tests before opening a pull request. Work on a branch created with `git switch -c feature/your-change` and push it with `git push -u origin HEAD`. Keep generated dependencies and installers out of Git.
+
+GitHub Actions builds each platform separately. The Windows job installs the app, tests the shortcut and bundled tools, runs the offline tests and checks removal. The Debian job extracts the package and tests the bundled app. Successful jobs save installers as workflow artifacts for seven days.
 
 ## Automatic MP3 tags
 

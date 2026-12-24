@@ -4,6 +4,7 @@ import os
 import subprocess
 import threading
 import unittest
+from contextlib import ExitStack
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -14,6 +15,15 @@ import engine
 
 
 class VideoTest(unittest.TestCase):
+    def test_windows_folders(self):
+        import dwn
+        with TemporaryDirectory() as tmp, patch.object(dwn.sys, 'platform', 'win32'):
+            folders = {dwn.QStandardPaths.MusicLocation: str(Path(tmp) / 'My Music'),
+                       dwn.QStandardPaths.MoviesLocation: str(Path(tmp) / 'My Videos')}
+            with patch.object(dwn.QStandardPaths, 'writableLocation', side_effect=folders.get):
+                self.assertEqual(dwn.default_folder(False), Path(tmp) / 'My Music' / 'Cadence')
+                self.assertEqual(dwn.default_folder(True), Path(tmp) / 'My Videos' / 'Cadence')
+
     def test_mode_switch(self):
         os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
         import dwn
@@ -93,9 +103,10 @@ class VideoTest(unittest.TestCase):
             subprocess.run([*ffmpeg, '-f', 'lavfi', '-i', 'sine=duration=1',
                             '-c:a', 'libopus', folder/'sound.webm'], check=True)
             handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=tmp)
-            with http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler) as server:
+            with ExitStack() as stack:
+                server = stack.enter_context(http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler))
                 threading.Thread(target=server.serve_forever, daemon=True).start()
-                self.addCleanup(server.shutdown)
+                stack.callback(server.shutdown)
                 base = f'http://127.0.0.1:{server.server_port}/'
 
                 def extract(ydl, url, download):
