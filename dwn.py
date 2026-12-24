@@ -179,8 +179,8 @@ class Window(QWidget):
         self.limit.setToolTip('Choose the highest resolution available up to this limit.')
         self.limit.setMinimumWidth(175)
         self.rate.setMinimumWidth(175)
-        self.chrome = QCheckBox('Use Chrome cookies')
-        self.chrome.setToolTip('Use your local Chrome session for media requiring sign-in.')
+        self.chrome = QCheckBox()
+        self.update_chrome_option()
         row(self.quality, self.rate, self.limit, self.chrome)
         body.addSpacing(6)
         body.addWidget(QLabel('Save to', objectName='heading'))
@@ -208,6 +208,19 @@ class Window(QWidget):
             self.audio.setChecked(True)
             self.set_mode(False)
         self.link.setFocus()
+
+    def update_chrome_option(self):
+        available = engine.chrome_profile_available()
+        self.chrome.setEnabled(available)
+        if available:
+            self.chrome.setText('Use Chrome cookies')
+            self.chrome.setToolTip('Use your local Chrome session for media requiring sign-in.')
+        else:
+            self.chrome.setChecked(False)
+            self.chrome.setText('No Chrome profile')
+            self.chrome.setToolTip('Public links can be tried without cookies. '
+                                   'The Windows app needs a Windows Chrome profile. '
+                                   'Under Wine, use the Linux app for Linux Chrome.')
 
     def detect_source(self, text):
         link = engine.parse_link(text.strip())
@@ -309,6 +322,7 @@ class Window(QWidget):
         worker.deleteLater()
         for control in self.controls + [self.action]:
             control.setEnabled(True)
+        self.update_chrome_option()
         self.video.setEnabled(not self.source.audio_only)
         self.action.setText('Download MP4' if self.video.isChecked() else 'Download MP3')
         if worker.error:
@@ -334,7 +348,8 @@ if __name__ == '__main__':
     app.setStyle('Fusion')
     app.setPalette(app.style().standardPalette())
     app.setStyleSheet(STYLE.replace('DejaVu Sans', 'Segoe UI') if sys.platform == 'win32' else STYLE)
-    app.setWindowIcon(QIcon(str(engine.ROOT/'cadence.svg')))
+    icon = engine.ROOT / 'cadence.ico'
+    app.setWindowIcon(QIcon(str(icon if icon.is_file() else engine.ROOT / 'cadence.svg')))
     window = Window()
     window.show()
     if '--smoke-test' in sys.argv:

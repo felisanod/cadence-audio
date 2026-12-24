@@ -32,20 +32,22 @@ Both installers bundle Python, PyQt5/Qt, yt-dlp, EJS, Deno and FFmpeg. No separa
 
 ### Windows 10 and 11 (x64)
 
-Run `Cadence-1.3.0-Setup-x64.exe`. Setup installs Cadence for your account under `%LOCALAPPDATA%\Programs\Cadence` and adds Start menu and desktop shortcuts. Current test builds are unsigned. You can check the SHA-256 hash against the companion `.sha256` file using PowerShell.
+Run `Cadence-1.3.1-Setup-x64.exe`. Setup installs Cadence for your account under `%LOCALAPPDATA%\Programs\Cadence` and adds Start menu and desktop shortcuts. Current test builds are unsigned. You can check the SHA-256 hash against the companion `.sha256` file using PowerShell.
 
 ```powershell
-Get-FileHash .\Cadence-1.3.0-Setup-x64.exe -Algorithm SHA256
+Get-FileHash .\Cadence-1.3.1-Setup-x64.exe -Algorithm SHA256
 ```
 
 Your Windows Music and Videos folders each get a `Cadence` subfolder when you first save a file there. Close the app before updating or uninstalling. To remove the app, find Cadence under **Settings → Apps** and choose **Uninstall**. This keeps your downloads and preferences.
+
+**Testing with Wine.** The Windows app looks for Chrome inside the current Wine prefix. Without a Windows Chrome profile, the checkbox shows **No Chrome profile** and public links can still be tried. To use a Linux Chrome session for a link that requires sign-in, run the Debian version.
 
 ### Debian (amd64)
 
 From the folder containing the package, run the following command.
 
 ```sh
-sudo apt install ./cadence-audio_1.3.0_amd64.deb
+sudo apt install ./cadence-audio_1.3.1_amd64.deb
 ```
 
 Launch Cadence from the application menu or run `cadence`. The Debian package uses the desktop's shared libraries and file manager.
@@ -87,6 +89,16 @@ python windows/build.py
 ```
 
 The build downloads the Windows x64 runtime and writes the installer and its checksum to `dist/`. You can also build it from Linux using `python3 windows/build.py` with uv and makensis on PATH. Both packages read their version from `VERSION`.
+
+If you change `cadence.svg`, regenerate the Windows icon using librsvg and ImageMagick on Linux. Rendering the SVG with librsvg preserves the waveform at small sizes.
+
+```sh
+mkdir -p build/icons
+for size in 128 64 48 32 16; do
+    rsvg-convert -w "$size" -h "$size" cadence.svg -o "build/icons/$size.png"
+done
+convert build/icons/{128,64,48,32,16}.png windows/cadence.ico
+```
 
 ### Test and contribute
 

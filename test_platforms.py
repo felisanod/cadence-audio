@@ -9,6 +9,22 @@ import engine
 
 
 class PlatformTest(unittest.TestCase):
+    def test_chrome_errors_on_all_sites(self):
+        with TemporaryDirectory() as tmp, patch.object(engine.yt_dlp, 'YoutubeDL') as ydl:
+            extract = ydl.return_value.__enter__.return_value.extract_info
+            for error in (engine.CookieLoadError('failed to load cookies'),
+                          engine.DownloadError('ERROR: could not find chrome cookies database '
+                                               'in "C:\\Users\\Example\\AppData"')):
+                extract.side_effect = error
+                for url in ('https://youtu.be/abcdefg', 'https://x.com/example/status/123'):
+                    with self.subTest(url=url, error=error):
+                        with self.assertRaisesRegex(ValueError, 'Use Chrome cookies') as raised:
+                            engine.download(url, Path(tmp), 192, True, Mock(), Mock())
+                        self.assertNotIn('AppData', str(raised.exception))
+            extract.side_effect = engine.DownloadError('Connection refused')
+            with self.assertRaisesRegex(engine.DownloadError, 'Connection refused'):
+                engine.download('https://youtu.be/abcdefg', Path(tmp), 192, True, Mock(), Mock())
+
     def test_direct_links_match_bundled_extractors(self):
         cases = [
             ('YouTube', 'Youtube', 'https://music.youtube.com/watch?v=BaW_jenozKc'),

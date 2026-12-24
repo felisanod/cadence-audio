@@ -3,6 +3,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import NamedTuple
@@ -101,12 +102,28 @@ def valid_url(url):
     return parse_link(url) is not None
 
 
+def chrome_profile_available():
+    """On Windows, check only the profile directory yt-dlp would use."""
+    if sys.platform != 'win32':
+        return True
+    local = os.environ.get('LOCALAPPDATA')
+    return bool(local and (Path(local) / 'Google/Chrome/User Data').is_dir())
+
+
+def chrome_error_message(error):
+    details = str(error).lower()
+    if isinstance(error, CookieLoadError) or any(text in details for text in (
+            'failed to load cookies', 'could not find chrome cookies database',
+            'could not copy chrome cookie database')):
+        return ('Cadence could not read the Chrome session. For a public link, '
+                'turn off “Use Chrome cookies” and try again. For sign-in, '
+                'check that Chrome has a profile on this system.')
+    return None
+
+
 def x_error_message(error, chrome):
     """Explain known X failures and preserve unrecognized downloader errors."""
     message = str(error).lower()
-    if isinstance(error, CookieLoadError) or 'failed to load cookies' in message:
-        return ('Cadence could not read your Chrome session. Check your Chrome profile '
-                'or turn off “Use Chrome cookies” for a public post.')
     if isinstance(error, TimeoutError) or any(term in message for term in (
             'timed out', 'timeout', 'connection refused', 'network is unreachable',
             'name resolution', 'failed to resolve', 'connection reset')):
@@ -121,6 +138,8 @@ def x_error_message(error, chrome):
                                         'not authorized', 'login required', 'http error 401')):
         if chrome:
             return 'X requires sign-in. Check that the post opens in your signed-in Chrome profile.'
+        if not chrome_profile_available():
+            return 'X requires sign-in. Cadence could not find a Windows Chrome profile.'
         return ('X requires sign-in. If you can view the post in Chrome, '
                 'enable “Use Chrome cookies” and try again.')
     if 'no video could be found' in message or 'is not a video' in message:
@@ -375,7 +394,9 @@ def download(url, folder, rate, chrome, update, check, *, video_limit=None):
             try:
                 info = ydl.extract_info(link.url, download=True)
             except (DownloadError, CookieLoadError, TimeoutError) as exc:
-                message = x_error_message(exc, chrome) if link.platform == 'X' else None
+                message = chrome_error_message(exc) if chrome else None
+                if not message and link.platform == 'X':
+                    message = x_error_message(exc, chrome)
                 if message:
                     raise ValueError(message) from exc
                 raise
