@@ -2,11 +2,14 @@
 
 **[Code signing policy](https://github.com/felisanod/cadence-audio/blob/desktop/CODE_SIGNING.md)** · [Privacy policy](https://github.com/felisanod/cadence-audio/blob/desktop/PRIVACY.md) · [Downloads](https://github.com/felisanod/cadence-audio/releases)
 
-Cadence saves individual media links as MP3 or MP4. See the [desktop source and build instructions](https://github.com/felisanod/cadence-audio/tree/desktop) for Windows and Debian. Windows installers are currently unsigned. Debian update signatures are separate.
+Cadence saves individual media links as MP3 audio or MP4 video. The [desktop branch](https://github.com/felisanod/cadence-audio/tree/desktop) has the current source and build instructions for Windows and Debian.
 
-## Debian branch instructions
+- [Debian v1.3.2](https://github.com/felisanod/cadence-audio/releases/tag/v1.3.2) includes the signed package and its detached signature for in-app updates.
+- [Windows v1.3.1](https://github.com/felisanod/cadence-audio/releases/tag/v1.3.1) is the latest published Windows installer. It is unsigned. Windows v1.3.2 is for testing only.
 
-Cadence saves individual media links as MP3 audio or MP4 video on amd64 Debian desktops. Paste a link and check the detected site above the field. Choose a mode and quality, then press Enter in the link field or click the download button.
+## Using Cadence
+
+Paste a link, check the detected site, and select a format and quality. Press Enter or click the download button.
 
 | Site | Link to paste |
 | --- | --- |
@@ -48,7 +51,7 @@ sudo apt install python3-venv curl openssl unzip dpkg
 Preparation downloads the runtime dependencies, including Deno and FFmpeg. The package build then runs offline. For development, extract the package once and run the current source using its private Python environment.
 
 ```sh
-dpkg-deb -x dist/cadence-audio_1.2.0_amd64.deb build/check
+dpkg-deb -x "dist/cadence-audio_$(cat VERSION)_amd64.deb" build/check
 python_app=build/check/opt/cadence/runtime/bin/python3.12
 "$python_app" -m unittest discover -v
 "$python_app" dwn.py
@@ -59,7 +62,7 @@ Edit `dwn.py` for the Qt interface and `engine.py` for downloading and conversio
 ## Install a local build
 
 ```sh
-sudo apt install ./dist/cadence-audio_1.2.0_amd64.deb
+sudo apt install "./dist/cadence-audio_$(cat VERSION)_amd64.deb"
 ```
 
 Launch Cadence from the application menu or run `cadence`. The package includes Python, PyQt5/Qt, yt-dlp, EJS, Deno and FFmpeg with LAME. It uses the desktop's shared libraries and file manager.
