@@ -1,5 +1,11 @@
 # Cadence
 
+**[Code signing policy](https://github.com/felisanod/cadence-audio/blob/desktop/CODE_SIGNING.md)** · [Privacy policy](https://github.com/felisanod/cadence-audio/blob/desktop/PRIVACY.md) · [Downloads](https://github.com/felisanod/cadence-audio/releases)
+
+Cadence saves individual media links as MP3 or MP4. See the [desktop source and build instructions](https://github.com/felisanod/cadence-audio/tree/desktop) for Windows and Debian. Windows installers are currently unsigned. Debian update signatures are separate.
+
+## Debian branch instructions
+
 Cadence saves individual media links as MP3 audio or MP4 video on amd64 Debian desktops. Paste a link and check the detected site above the field. Choose a mode and quality, then press Enter in the link field or click the download button.
 
 | Site | Link to paste |
