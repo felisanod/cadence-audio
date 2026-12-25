@@ -2,6 +2,12 @@
 
 Cadence saves individual media links as MP3 audio or MP4 video on amd64 Debian desktops. Paste a link and check the detected site above the field. Choose a mode and quality, then press Enter in the link field or click the download button.
 
+**Desktop downloads** · [Signed Debian package](https://github.com/felisanod/cadence-audio/releases/tag/v1.3.2) · [Unsigned Windows installer](https://github.com/felisanod/cadence-audio/releases/tag/v1.3.1)
+
+Windows v1.3.2 is for testing only. See the [desktop branch](https://github.com/felisanod/cadence-audio/tree/desktop) for current Windows and Debian build instructions.
+
+**[Code signing policy](https://github.com/felisanod/cadence-audio/blob/desktop/CODE_SIGNING.md)** · [Privacy policy](https://github.com/felisanod/cadence-audio/blob/desktop/PRIVACY.md) · [All releases](https://github.com/felisanod/cadence-audio/releases)
+
 | Site | Link to paste |
 | --- | --- |
 | YouTube | Video, Short or YouTube Music link |
