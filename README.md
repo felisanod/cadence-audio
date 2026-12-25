@@ -2,8 +2,6 @@
 
 **[Code signing policy](CODE_SIGNING.md)** · [Privacy policy](PRIVACY.md) · [Downloads](https://github.com/felisanod/cadence-audio/releases)
 
-Cadence saves individual media links as MP3 or MP4. See the [desktop source and build instructions](https://github.com/felisanod/cadence-audio/tree/desktop) for Windows and Debian. Windows installers are currently unsigned. Debian update signatures are separate.
-
 Cadence saves individual media links as MP3 audio or MP4 video on Windows 10/11 x64 and Debian amd64. Paste a link and check the detected site above the field. Choose a mode and quality, then press Enter in the link field or click the download button.
 
 | Site | Link to paste |
@@ -32,9 +30,7 @@ Cadence remembers separate quality and folder choices for audio and video. Previ
 
 ## Install Cadence
 
-[Code signing policy](CODE_SIGNING.md) · [Maintainer release checklist](windows/RELEASE.md)
-
-The Windows and Debian packages may be published in different releases.
+The [Debian v1.3.2 release](https://github.com/felisanod/cadence-audio/releases/tag/v1.3.2) includes a signed Debian package. The [Windows v1.3.1 release](https://github.com/felisanod/cadence-audio/releases/tag/v1.3.1) is unsigned. Windows v1.3.2 is for testing only. See the [Windows release checklist](windows/RELEASE.md).
 
 Both installers bundle Python, PyQt5/Qt, yt-dlp, EJS, Deno and FFmpeg. No separate Python or media tools are needed.
 

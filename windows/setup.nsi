@@ -24,7 +24,7 @@ VIAddVersionKey "LegalCopyright" "Cadence contributors"
 !define MUI_ICON "payload\cadence.ico"
 !define MUI_UNICON "payload\cadence.ico"
 !define MUI_ABORTWARNING
-!define MUI_WELCOMEPAGE_TEXT "Cadence saves media links as MP3 or MP4.$\r$\n$\r$\nSetup adds files to $INSTDIR, Start menu and desktop shortcuts, and an uninstall entry for your account.$\r$\n$\r$\nDownloads contact media and artwork providers. Chrome cookies are optional and off by default. Read Privacy on the next page. Remove Cadence in Settings > Apps."
+!define MUI_WELCOMEPAGE_TEXT "Cadence saves media links as MP3 audio or MP4 video.$\r$\n$\r$\nSetup adds files to $INSTDIR, Start menu and desktop shortcuts, and an uninstall entry for your account.$\r$\n$\r$\nDownloads contact media and artwork providers. Chrome cookies are optional and off by default. Review the privacy policy on the next page.$\r$\n$\r$\nRemove Cadence in Settings > Apps."
 !insertmacro MUI_PAGE_WELCOME
 !define MUI_PAGE_HEADER_TEXT "Privacy"
 !define MUI_PAGE_HEADER_SUBTEXT "How Cadence uses links, cookies and local files"

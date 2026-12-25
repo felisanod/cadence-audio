@@ -113,6 +113,19 @@ def build_installer():
                 inventory['native_sha256'][path.relative_to(APP).as_posix()] = hashlib.file_digest(
                     stream, 'sha256').hexdigest()
     (APP / 'dependency-inventory.json').write_text(json.dumps(inventory, indent=2) + '\n', encoding='utf-8')
+    # Keep the review files separate from the installer ZIP submitted for signing.
+    review = BUILD / 'review'
+    review.mkdir(exist_ok=True)
+    shutil.copy2(APP / 'dependency-inventory.json', review)
+    (review / 'signpath.xml').write_text(f'''<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <zip-file>
+    <pe-file path="Cadence-{VERSION}-Setup-x64.exe" product-name="Cadence"
+             product-version="{VERSION}.0" file-version="{VERSION}.0">
+      <authenticode-sign/>
+    </pe-file>
+  </zip-file>
+</artifact-configuration>
+''', encoding='utf-8')
     # Remove only packaged files, even if someone saved downloads inside the app folder.
     with (BUILD / 'remove-files.nsh').open('w', encoding='utf-8-sig') as manifest:
         for path in sorted(APP.rglob('*'), reverse=True):

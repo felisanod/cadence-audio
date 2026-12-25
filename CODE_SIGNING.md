@@ -1,29 +1,32 @@
 # Code signing policy
 
-Cadence distributes Windows installers through [GitHub Releases](https://github.com/felisanod/cadence-audio/releases). The Windows installer in v1.3.1 is unsigned. No SignPath approval or signature is claimed. The following attribution applies only to future releases actually signed through the program:
+The [Windows v1.3.1 installer](https://github.com/felisanod/cadence-audio/releases/tag/v1.3.1) is unsigned. The Windows v1.3.2 candidate is for testing only. Cadence has no SignPath approval or signed Windows release yet. Debian package signatures are independent of Windows code signing.
 
-Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/)
+Read the [Privacy policy](PRIVACY.md) for information about downloads, optional browser access, local settings and update checks.
 
-See the [Privacy policy](PRIVACY.md) for network requests, optional browser access and stored preferences.
+## Team responsibilities
 
-## Responsibilities
-
-The proposed single-maintainer arrangement needs owner confirmation before enrollment.
-
-| Role | Proposed member | Responsibility |
+| Role | Maintainer | Responsibility |
 | --- | --- | --- |
-| Author and committer | [@felisanod](https://github.com/felisanod) | Maintain the source, build scripts and release branch. |
-| Reviewer | [@felisanod](https://github.com/felisanod) | Review every outside contribution before merging, including changes to dependencies and CI. |
-| Signing approver | [@felisanod](https://github.com/felisanod) | Manually review each request and approve or reject it in SignPath. |
+| Windows author and committer | [@felisanod](https://github.com/felisanod) | Maintain the desktop app, installer and build workflow. |
+| Windows reviewer | [@felisanod](https://github.com/felisanod) | Review contributions, including dependencies and build changes, before including them in a Windows release. |
+| Windows signing approver | [@felisanod](https://github.com/felisanod) | Check the source, build and artifact, then manually approve or reject each signing request. |
+| Android contributor | [@TONNIE-devlpr](https://github.com/TONNIE-devlpr) | Work on Android. This role has no Windows signing authority. |
 
-All team members must use MFA on GitHub and SignPath. Update this roster before granting additional signing access.
+All team members must use multi-factor authentication on GitHub and SignPath. Confirm this before enrollment. Update this roster before granting signing authority.
 
 ## Windows release controls
 
-1. Review the exact desktop commit, build workflow, installer changes, dependency inventory and licenses. Resolve malware reports and unexpected network behavior before requesting a signature.
-2. Use a passing GitHub Actions build from the reviewed source. Verify the commit, workflow, run and artifact ID in SignPath. Never submit a local replacement or unreviewed pull request artifact.
-3. Request Authenticode signing only for the Cadence setup executable. Restrict the product name to Cadence and the version to the reviewed build in SignPath. Never separately sign bundled upstream executables or libraries under Cadence's identity.
-4. Require manual approval for each signing request. Check that the downloaded result has a valid Authenticode signature and the expected publisher. Test installation, launch and removal on Windows. Generate the published SHA-256 checksum from the **signed** file.
-5. Describe the app, link this policy and the privacy policy, and identify the actual signing status in each release. A Debian .sig file is not a Windows signature.
+1. Review the exact source revision, workflow, installer, dependency inventory and licenses. Investigate any reported security alerts.
+2. Use a passing GitHub-hosted build of the reviewed desktop commit. Verify the commit, workflow, run and artifact ID in SignPath.
+3. Limit signing to the Cadence installer with the expected product name and versions. Exclude bundled third-party executables and libraries from signing requests.
+4. Require manual approval for each request. Verify the returned file's Authenticode signature and approved publisher. Test installation, launch and removal on Windows. Generate checksums from the final signed installer.
+5. Publish through [GitHub Releases](https://github.com/felisanod/cadence-audio/releases) with an accurate signing status, description, and links to this policy and the privacy policy.
 
-Report suspicious releases to [the maintainer](https://github.com/felisanod/cadence-audio/issues) with the version and file hash. Never include cookies, account credentials or private links. Pause affected releases and cooperate with SignPath investigations.
+## Future SignPath attribution
+
+The following credit applies only to releases actually signed through the program.
+
+Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/)
+
+Report suspicious releases through [GitHub Issues](https://github.com/felisanod/cadence-audio/issues). Include the version, file hash and alert text. Remove private paths and never post account credentials or cookies. The maintainer will pause affected releases and investigate reports.

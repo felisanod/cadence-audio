@@ -1,46 +1,48 @@
 # Windows release checklist
 
-**Application scope:** [Cadence desktop](https://github.com/felisanod/cadence-audio/tree/desktop), [Windows installer example](https://github.com/felisanod/cadence-audio/releases/tag/v1.3.1), [build workflow](../.github/workflows/debian.yml), [Code signing policy](../CODE_SIGNING.md), [privacy policy](../PRIVACY.md).
+[Desktop source](https://github.com/felisanod/cadence-audio/tree/desktop) · [Build workflow](../.github/workflows/debian.yml) · [Code signing policy](../CODE_SIGNING.md) · [Privacy policy](../PRIVACY.md)
+
+## Release status
+
+- [v1.3.1](https://github.com/felisanod/cadence-audio/releases/tag/v1.3.1) is the published unsigned Windows installer. The maintainer reported a SmartScreen or unknown-publisher warning. No specific antivirus detection was reported. The published setup file has SHA-256 `7a7896f4ada533e0f834183280a32d18b324542dffe5ef67957de5930bc5c60e`. Compare the reported file with that digest if it becomes available. Investigate any named detection separately.
+- [v1.3.2](https://github.com/felisanod/cadence-audio/releases/tag/v1.3.2) is a published, immutable Debian release. The Windows candidate is for testing only. Do not attach it to that release, move the tag or publish it unsigned.
+- After approval, use a new version and a reviewed desktop commit. Plan the Windows installer and the matching Debian package and signature together. See [GitHub's immutable release rules](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases).
 
 ## Before applying
 
-- Confirm the proposed roster, enable MFA for all GitHub and SignPath users, and review the [Foundation conditions](https://signpath.org/terms). Record genuine release history and adoption evidence. Do not claim approval in advance.
-- Review the report that Windows flagged v1.3.1. Obtain the exact alert, file hash and detection name, investigate the affected file and document the result before requesting trust.
-- Inspect dependency-inventory.json in the Windows installation directory. This records resolved wheel metadata and hashes of packaged native files. It does not certify license compliance. Review all bundled code, including Python, PyQt5, Qt, FFmpeg and its codecs, Deno, yt-dlp and plugins, Mutagen, NSIS and Microsoft runtime files. Check upstream source, notices, applicable source distribution obligations and any system library exemptions.
-- The repository LICENSE covers the project's own code. [PyQt](https://riverbankcomputing.com/software/pyqt) offers GPL and commercial licensing. Confirm distribution terms for the combined application and ask the Foundation about eligibility under its dual-licensing rules before applying. Do not assume the top-level license covers the bundle.
-- Add the release text below to the Windows download page, including the existing v1.3.1 release with its actual unsigned status. Confirm the public homepage links work.
-- [Apply](https://signpath.org/apply) using the repository owner's account. Do not submit Debian keys or personal credentials.
+1. Check the roles in the code signing policy. Confirm multi-factor authentication for both contributors on GitHub and for each SignPath account. Record confirmation privately. Never share recovery codes or credentials.
+2. Review the [Foundation conditions](https://signpath.org/terms), including project ownership, release history and component licensing. Use actual release and adoption evidence. Resolve outstanding security reports.
+3. Inspect the Windows review artifact from a passing run. The inventory records declared Python package licenses and native file hashes. It excludes the NSIS-generated uninstaller. Inspect Python, Qt, PyQt, FFmpeg and codecs, Deno, yt-dlp and plugins, Mutagen, NSIS and Microsoft runtime files for license terms, notices, source availability and any system-library exceptions. An inventory alone cannot establish eligibility.
+4. The repository license covers Cadence's own code. [PyQt](https://www.riverbankcomputing.com/software/pyqt/) is available under GPL and commercial terms. Confirm distribution obligations and ask the Foundation about eligibility under its dual-licensing rules before applying.
+5. Verify the homepage and download page links to both policies. Review installation and removal on Windows. The owner can then [apply for SignPath](https://signpath.org/apply).
 
 ## After approval
 
-Link the repository and trusted GitHub Actions workflow in SignPath. Limit the signing policy to reviewed release refs and require manual approval. Configure the exact setup file in the workflow artifact ZIP using the [artifact configuration reference](https://docs.signpath.io/artifact-configuration/reference). Example for version 1.3.2, subject to validation in SignPath:
+Use the [GitHub integration](https://docs.signpath.io/trusted-build-systems/github) with the approved organization, project and signing policy. Restrict signing to reviewed release refs and require manual approval by the listed Windows approver. Cadence does not submit signing requests automatically.
 
-```xml
-<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
-  <zip-file>
-    <pe-file path="Cadence-1.3.2-Setup-x64.exe" product-name="Cadence" product-version="1.3.2.0" file-version="1.3.2.0">
-      <authenticode-sign/>
-    </pe-file>
-  </zip-file>
-</artifact-configuration>
-```
+- Use both artifacts from the same passing **desktop push**. Check the source commit, workflow, run number and artifact ID. Never use a pull request build for signing.
+- Open `cadence-windows-review-<run>`. It contains `dependency-inventory.json` and a generated `signpath.xml` template. Validate the [artifact configuration](https://docs.signpath.io/artifact-configuration/reference) in SignPath. Check that the exact installer filename, product name and four-part product and file versions match the build. Only the outer installer may be signed.
+- Use the artifact ID for `cadence-windows-x64-<run>` in the approved signing request. The checksum inside this ZIP describes the unsigned file. Discard it after signing.
 
-Update the filename and both version restrictions together per build. Never select bundled third-party binaries for signing. The workflow's original checksum covers the unsigned file. After signing, verify the returned file and generate a fresh checksum before publishing:
+## Verify before publishing
+
+From the repository root, put the returned installer under `dist`. Run PowerShell with the expected certificate subject from the approved publisher record. Verify the publisher independently of the file being checked.
 
 ```powershell
-$file = Get-Item .\Cadence-1.3.2-Setup-x64.exe
+$version = (Get-Content VERSION -Raw).Trim()
+$file = Get-Item ".\dist\Cadence-$version-Setup-x64.exe" -ErrorAction Stop
+$expected = Read-Host 'Approved publisher certificate subject'
 $sig = Get-AuthenticodeSignature -FilePath $file.FullName
-if ($sig.Status -ne 'Valid') { throw 'Invalid signature' }
-$sig.SignerCertificate.Subject
-# Confirm the expected publisher against the approved certificate before continuing.
+if (!$expected -or $sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -cne $expected) {
+    throw 'Verify the signature and publisher before release'
+}
+if ($file.VersionInfo.ProductName -cne 'Cadence' -or
+    $file.VersionInfo.ProductVersion -cne "$version.0" -or
+    $file.VersionInfo.FileVersion -cne "$version.0") {
+    throw 'Unexpected product name or version'
+}
 $hash = (Get-FileHash $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
 "$hash  $($file.Name)" | Set-Content -Encoding ascii "$($file.FullName).sha256"
 ```
 
-## Windows release text
-
-Cadence saves supported media links as MP3 audio or MP4 video. Setup adds per-user shortcuts and an uninstall entry. Chrome cookie access is optional. Remove Cadence through Settings > Apps.
-
-[Code signing policy](https://github.com/felisanod/cadence-audio/blob/desktop/CODE_SIGNING.md) · [Privacy policy](https://github.com/felisanod/cadence-audio/blob/desktop/PRIVACY.md)
-
-Windows signing status: unsigned. Replace this line only after verifying the signed installer and publisher.
+Test installation, launch, privacy text, shortcuts, and removal of the signed installer on Windows. Confirm saved media and preferences survive. In a draft GitHub release, attach the verified installer, its new checksum, the matching [signed Debian files](../README.md#debian-in-app-updates) and release notes. Check the download list before publishing. Include the app's purpose, signing status, [Code signing policy](https://github.com/felisanod/cadence-audio/blob/desktop/CODE_SIGNING.md) and [Privacy policy](https://github.com/felisanod/cadence-audio/blob/desktop/PRIVACY.md).
