@@ -84,6 +84,8 @@ jobs:
           $app = "$env:LOCALAPPDATA\Programs\Cadence"
           $result = Start-Process $installer.FullName -ArgumentList '/S' -Wait -PassThru
           if ($result.ExitCode) { throw "Installation failed ($($result.ExitCode))" }
+          python windows/verify_install.py "$app"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $link = Join-Path ([Environment]::GetFolderPath('Programs')) 'Cadence.lnk'
           $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($link)
           if ($shortcut.TargetPath -ne "$app\runtime\pythonw.exe") { throw 'Invalid shortcut' }
@@ -110,3 +112,13 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
+
+      - name: Save Windows review files separately
+        uses: actions/upload-artifact@v6
+        with:
+          name: cadence-windows-review-${{ github.run_number }}
+          path: |
+            build/windows/review/dependency-inventory.json
+            build/windows/review/signpath.xml
+          if-no-files-found: error
+          retention-days: 7

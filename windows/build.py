@@ -1,6 +1,8 @@
 """Build the Windows x64 installer with Python 3.11+, uv and NSIS 3."""
 import base64
 import hashlib
+import json
+from importlib.metadata import distributions
 import os
 from pathlib import Path, PureWindowsPath
 import re
@@ -93,6 +95,37 @@ def install_runtime():
 
 
 def build_installer():
+    # Capture the actual resolved wheel versions, including indirect dependencies.
+    site = APP / 'runtime' / 'Lib' / 'site-packages'
+    packages = []
+    for dist in distributions(path=[str(site)]):
+        meta = dist.metadata
+        packages.append({'name': meta['Name'], 'version': dist.version,
+                         'license': meta.get('License-Expression') or meta.get('License') or 'REVIEW',
+                         'license_files': meta.get_all('License-File') or []})
+    if not packages:
+        raise RuntimeError('Missing Python dependency metadata')
+    inventory = {'cadence': VERSION, 'python_packages': sorted(packages, key=lambda p: p['name']),
+                 'native_sha256': {}}
+    for path in sorted(APP.rglob('*')):
+        if path.suffix.lower() in ('.exe', '.dll', '.pyd') and path.is_file():
+            with path.open('rb') as stream:
+                inventory['native_sha256'][path.relative_to(APP).as_posix()] = hashlib.file_digest(
+                    stream, 'sha256').hexdigest()
+    (APP / 'dependency-inventory.json').write_text(json.dumps(inventory, indent=2) + '\n', encoding='utf-8')
+    # Keep the review files separate from the installer ZIP submitted for signing.
+    review = BUILD / 'review'
+    review.mkdir(exist_ok=True)
+    shutil.copy2(APP / 'dependency-inventory.json', review)
+    (review / 'signpath.xml').write_text(f'''<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <zip-file>
+    <pe-file path="Cadence-{VERSION}-Setup-x64.exe" product-name="Cadence"
+             product-version="{VERSION}.0" file-version="{VERSION}.0">
+      <authenticode-sign/>
+    </pe-file>
+  </zip-file>
+</artifact-configuration>
+''', encoding='utf-8')
     # Remove only packaged files, even if someone saved downloads inside the app folder.
     with (BUILD / 'remove-files.nsh').open('w', encoding='utf-8-sig') as manifest:
         for path in sorted(APP.rglob('*'), reverse=True):
@@ -112,6 +145,17 @@ def build_installer():
     dist.mkdir(exist_ok=True)
     installer = dist / f'Cadence-{VERSION}-Setup-x64.exe'
     (BUILD / installer.name).replace(installer)
+    if os.name == 'nt':
+        # Read the compiled resources, not just the source version declarations.
+        subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command',
+                        "$ErrorActionPreference='Stop'; "
+                        "$v=(Get-Item -LiteralPath $env:CADENCE_SETUP).VersionInfo; "
+                        "if ($v.ProductName -cne 'Cadence' -or "
+                        "$v.ProductVersion -cne $env:CADENCE_EXPECTED -or "
+                        "$v.FileVersion -cne $env:CADENCE_EXPECTED) "
+                        "{ throw 'Unexpected Cadence installer metadata' }"],
+                       env={**os.environ, 'CADENCE_SETUP': str(installer),
+                            'CADENCE_EXPECTED': VERSION + '.0'}, check=True)
     with installer.open('rb') as stream:
         checksum = hashlib.file_digest(stream, 'sha256').hexdigest()
     installer.with_suffix('.exe.sha256').write_text(f'{checksum}  {installer.name}\n')
@@ -124,7 +168,7 @@ if __name__ == '__main__':
     if APP.exists():
         shutil.rmtree(APP)
     APP.mkdir(parents=True)
-    for source in ('dwn.py', 'engine.py', 'cadence.svg', 'arrow.svg', 'LICENSE'):
+    for source in ('dwn.py', 'engine.py', 'cadence.svg', 'arrow.svg', 'LICENSE', 'PRIVACY.md', 'CODE_SIGNING.md'):
         shutil.copy2(ROOT / source, APP)
     shutil.copy2(HERE / 'cadence.ico', APP)
     install_runtime()
