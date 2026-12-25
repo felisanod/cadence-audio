@@ -129,6 +129,7 @@ class Window(QWidget):
         self.setMinimumWidth(610)
         self.settings = QSettings('Cadence', 'Audio')
         self.worker = None
+        self.updates = None
         self.source = None
         self.restore_video = False
         layout = QVBoxLayout(self)
@@ -198,6 +199,13 @@ class Window(QWidget):
         body.addSpacing(5)
         self.action = QPushButton('Download MP3', objectName='main', clicked=self.toggle)
         body.addWidget(self.action)
+        # The Debian package owns this installation path. Source and Windows
+        # builds must not try to run the privileged Debian installer.
+        if sys.platform.startswith('linux') and engine.ROOT == Path('/opt/cadence'):
+            from update_ui import UpdateController
+            self.updates = UpdateController(self)
+            row(QLabel(f'Version {self.updates.installed}', objectName='muted'),
+                self.updates.button)
         self.controls = [self.link, self.paste, self.change, self.chrome, self.rate,
                          self.audio, self.video, self.limit]
         self.video.toggled.connect(self.set_mode)
@@ -289,7 +297,7 @@ class Window(QWidget):
             self.start()
 
     def start(self):
-        if self.worker:
+        if self.worker or (self.updates and self.updates.installing):
             return
         url = self.link.text().strip()
         if not self.source:
@@ -335,6 +343,9 @@ class Window(QWidget):
             self.update_status(0, 'Download cancelled')
 
     def closeEvent(self, event):
+        if self.updates and not self.updates.close_requested():
+            event.ignore()
+            return
         if self.worker:
             event.ignore()
             self.toggle()

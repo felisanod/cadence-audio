@@ -109,3 +109,75 @@ GitHub Actions builds each platform separately. The Windows job installs the app
 ## Automatic MP3 tags
 
 New downloads use the source's track, artist, album, album artist, release year, genre, track and disc numbers, and lyrics when supplied. Cadence embeds artwork from supported image hosts when available. It can infer artist and title from an “Artist – Song” title, a YouTube Topic channel or the SoundCloud uploader. It strips common promotional suffixes from fallback titles. Existing files stay unchanged.
+
+## Debian in-app updates
+
+Cadence can check GitHub Releases on launch and every 24 hours while running.
+The **Check for updates** button also checks immediately. If a newer stable
+release is available, Cadence displays release notes and the download size.
+The user can choose **Update now** or **Later**. Installation is deferred while
+a media download is running. Cadence verifies the package signature, asks for
+system authorization, upgrades the existing Debian package and restarts. The
+upgrade does not remove downloaded media or Qt preferences. Windows and
+Android installers are not handled by this updater.
+
+### Prepare your signing key (once, before distributing an updater-enabled build)
+
+Generate a dedicated RSA key on the maintainer's own trusted machine. Keep the
+private key offline and backed up; never commit it to GitHub, put it into the
+installer, or upload it as a release asset. Commit only the public key under
+the exact filename below, or specify its path using the build environment
+variable `CADENCE_UPDATE_PUBLIC_KEY`. Every installed version must trust the
+same key; changing the key requires a transition signed by the previous key.
+
+```sh
+mkdir -m 700 -p "$HOME/.cadence-signing"
+(umask 077; openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 \
+  -aes-256-cbc -out "$HOME/.cadence-signing/update-private.pem")
+openssl pkey -in "$HOME/.cadence-signing/update-private.pem" \
+  -pubout -out update-public-key.pub
+```
+
+Keep this key in place before running the release build. A normal local or CI
+build without a key can still run, but its in-app updater refuses to download
+or install anything. Set `CADENCE_REQUIRE_UPDATE_KEY=1` for all release builds
+to fail if the public key is missing. The first updater-enabled installer
+must be distributed manually through a trusted channel. Older installations
+without the updater cannot upgrade themselves.
+
+### Publish a release
+
+1. Increment `VERSION` to a new numeric version (for example, 1.3.2).
+2. Run the tests, then build the package with the public key:
+
+   ```sh
+   ./prepare.sh
+   CADENCE_REQUIRE_UPDATE_KEY=1 ./build-deb.sh
+   ```
+
+3. Sign the final, unmodified package with the private key and verify the
+   signature using the same public key that the installed apps trust:
+
+   ```sh
+   package="dist/cadence-audio_$(cat VERSION)_amd64.deb"
+   openssl dgst -sha256 -sign "$HOME/.cadence-signing/update-private.pem" \
+     -out "$package.sig" "$package"
+   openssl dgst -sha256 -verify update-public-key.pub \
+     -signature "$package.sig" "$package"
+   ```
+
+4. In GitHub Releases create the tag `v$(cat VERSION)` (for example
+   `v1.3.2`) from the tested desktop commit. Upload **both** the exact
+   `cadence-audio_1.3.2_amd64.deb` and
+   `cadence-audio_1.3.2_amd64.deb.sig` files, and enter the release notes.
+   Publish as a stable release, marked latest. Keep the latest stable release
+   in this shared repository supplied with the appropriate signed Debian
+   asset; Android-only or Windows-only latest releases cannot update Debian.
+   Do not publish the release before both files are attached.
+
+If download, signature verification or system authorization fails, Cadence
+does not install the update. No GitHub token is required. For testing, use
+a disposable Debian VM with a working graphical polkit authentication agent:
+install an updater-enabled older package, publish a signed newer release,
+verify the **Later** and **Update now** flows, cancel authorization once,
+then approve and confirm that the app restarts with the new version.
