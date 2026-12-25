@@ -32,10 +32,10 @@ Both installers bundle Python, PyQt5/Qt, yt-dlp, EJS, Deno and FFmpeg. No separa
 
 ### Windows 10 and 11 (x64)
 
-Run `Cadence-1.3.1-Setup-x64.exe`. Setup installs Cadence for your account under `%LOCALAPPDATA%\Programs\Cadence` and adds Start menu and desktop shortcuts. Current test builds are unsigned. You can check the SHA-256 hash against the companion `.sha256` file using PowerShell.
+Run `Cadence-1.3.2-Setup-x64.exe`. Setup installs Cadence for your account under `%LOCALAPPDATA%\Programs\Cadence` and adds Start menu and desktop shortcuts. Current test builds are unsigned. You can check the SHA-256 hash against the companion `.sha256` file using PowerShell.
 
 ```powershell
-Get-FileHash .\Cadence-1.3.1-Setup-x64.exe -Algorithm SHA256
+Get-FileHash .\Cadence-1.3.2-Setup-x64.exe -Algorithm SHA256
 ```
 
 Your Windows Music and Videos folders each get a `Cadence` subfolder when you first save a file there. Close the app before updating or uninstalling. To remove the app, find Cadence under **Settings → Apps** and choose **Uninstall**. This keeps your downloads and preferences.
@@ -47,7 +47,7 @@ Your Windows Music and Videos folders each get a `Cadence` subfolder when you fi
 From the folder containing the package, run the following command.
 
 ```sh
-sudo apt install ./cadence-audio_1.3.1_amd64.deb
+sudo apt install ./cadence-audio_1.3.2_amd64.deb
 ```
 
 Launch Cadence from the application menu or run `cadence`. The Debian package uses the desktop's shared libraries and file manager.
@@ -121,51 +121,19 @@ system authorization, upgrades the existing Debian package and restarts. The
 upgrade does not remove downloaded media or Qt preferences. Windows and
 Android installers are not handled by this updater.
 
-### Prepare your signing key (once, before distributing an updater-enabled build)
+### Prepare a signed Debian release
 
-Generate a dedicated RSA key on the maintainer's own trusted machine. Keep the
-private key offline and backed up; never commit it to GitHub, put it into the
-installer, or upload it as a release asset. Commit only the public key under
-the exact filename below, or specify its path using the build environment
-variable `CADENCE_UPDATE_PUBLIC_KEY`. Every installed version must trust the
-same key; changing the key requires a transition signed by the previous key.
-
-```sh
-mkdir -m 700 -p "$HOME/.cadence-signing"
-(umask 077; openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 \
-  -aes-256-cbc -out "$HOME/.cadence-signing/update-private.pem")
-openssl pkey -in "$HOME/.cadence-signing/update-private.pem" \
-  -pubout -out update-public-key.pub
-```
-
-Keep this key in place before running the release build. A normal local or CI
-build without a key can still run, but its in-app updater refuses to download
-or install anything. Set `CADENCE_REQUIRE_UPDATE_KEY=1` for all release builds
-to fail if the public key is missing. The first updater-enabled installer
-must be distributed manually through a trusted channel. Older installations
-without the updater cannot upgrade themselves.
-
-### Publish a release
-
-1. Increment `VERSION` to a new numeric version (for example, 1.3.2).
-2. Run the tests, then build the package with the public key:
-
-   ```sh
-   ./prepare.sh
-   CADENCE_REQUIRE_UPDATE_KEY=1 ./build-deb.sh
-   ```
-
-3. Sign the final, unmodified package with the private key and verify the
-   signature using the same public key that the installed apps trust:
-
-   ```sh
-   package="dist/cadence-audio_$(cat VERSION)_amd64.deb"
-   openssl dgst -sha256 -sign "$HOME/.cadence-signing/update-private.pem" \
-     -out "$package.sig" "$package"
-   openssl dgst -sha256 -verify update-public-key.pub \
-     -signature "$package.sig" "$package"
-   ```
-
+1. On your trusted Debian build machine, install the prerequisites listed under
+   **Build on Debian**. Set VERSION to the intended new version.
+2. Run `./release-deb.sh` as your normal user. On first use, choose a passphrase
+   for the encrypted RSA key. Enter it again when OpenSSL requests it. The script
+   builds the package, tests its contents, signs it and verifies the signature.
+   It does not install, push or publish anything.
+3. Back up `~/.cadence-signing/update-private.pem` securely outside the repository.
+   Keep the passphrase private. Reuse the same key for future releases. Commit
+   only `update-public-key.pub` from the project root, so CI and other builders
+   use the same verification key. A build without this public key cannot update.
+   Existing installations without the updater need one manual installation.
 4. In GitHub Releases create the tag `v$(cat VERSION)` (for example
    `v1.3.2`) from the tested desktop commit. Upload **both** the exact
    `cadence-audio_1.3.2_amd64.deb` and
