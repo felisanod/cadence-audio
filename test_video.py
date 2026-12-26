@@ -4,6 +4,7 @@ import os
 import subprocess
 import threading
 import unittest
+from contextlib import ExitStack
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -14,6 +15,55 @@ import engine
 
 
 class VideoTest(unittest.TestCase):
+    def test_missing_windows_chrome_profile(self):
+        os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+        import dwn
+        app = dwn.QApplication.instance() or dwn.QApplication(['cadence-test'])
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, LOCALAPPDATA=tmp):
+            settings = dwn.QSettings(str(Path(tmp)/'test.ini'), dwn.QSettings.IniFormat)
+            with patch.object(dwn.sys, 'platform', 'win32'), \
+                    patch.object(dwn, 'QSettings', return_value=settings):
+                win = dwn.Window()
+                self.assertFalse(win.chrome.isEnabled())
+                self.assertIn('Wine', win.chrome.toolTip())
+                win.link.setText('https://youtu.be/sample')
+                with patch.object(dwn.Worker, 'start'):
+                    win.start()
+                    self.assertFalse(win.worker.args[3])
+                    win.done()
+                self.assertFalse(win.chrome.isEnabled())
+                (Path(tmp) / 'Google/Chrome/User Data').mkdir(parents=True)
+                win.update_chrome_option()
+                self.assertTrue(win.chrome.isEnabled())
+                self.assertFalse(win.chrome.isChecked())
+                win.close()
+                app.processEvents()
+
+    @unittest.skipUnless((engine.ROOT / 'cadence.ico').exists(), 'Windows package only')
+    def test_packaged_icon(self):
+        from PyQt5.QtGui import QImageReader
+        reader = QImageReader(str(engine.ROOT / 'cadence.ico'))
+        sizes = set()
+        for index in range(reader.imageCount()):
+            self.assertTrue(reader.jumpToImage(index))
+            icon = reader.read()
+            size = icon.width()
+            sizes.add(size)
+            # The five waveform bars must survive conversion to every ICO size.
+            row = [icon.pixelColor(x, size // 2).green() > 140 for x in range(size)]
+            bars = sum(lit and not prev for prev, lit in zip([False] + row, row))
+            self.assertEqual(bars, 5, f'{size}px icon')
+        self.assertTrue({16, 32, 48, 64, 128}.issubset(sizes))
+
+    def test_windows_folders(self):
+        import dwn
+        with TemporaryDirectory() as tmp, patch.object(dwn.sys, 'platform', 'win32'):
+            folders = {dwn.QStandardPaths.MusicLocation: str(Path(tmp) / 'My Music'),
+                       dwn.QStandardPaths.MoviesLocation: str(Path(tmp) / 'My Videos')}
+            with patch.object(dwn.QStandardPaths, 'writableLocation', side_effect=folders.get):
+                self.assertEqual(dwn.default_folder(False), Path(tmp) / 'My Music' / 'Cadence')
+                self.assertEqual(dwn.default_folder(True), Path(tmp) / 'My Videos' / 'Cadence')
+
     def test_mode_switch(self):
         os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
         import dwn
@@ -93,9 +143,10 @@ class VideoTest(unittest.TestCase):
             subprocess.run([*ffmpeg, '-f', 'lavfi', '-i', 'sine=duration=1',
                             '-c:a', 'libopus', folder/'sound.webm'], check=True)
             handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=tmp)
-            with http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler) as server:
+            with ExitStack() as stack:
+                server = stack.enter_context(http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler))
                 threading.Thread(target=server.serve_forever, daemon=True).start()
-                self.addCleanup(server.shutdown)
+                stack.callback(server.shutdown)
                 base = f'http://127.0.0.1:{server.server_port}/'
 
                 def extract(ydl, url, download):

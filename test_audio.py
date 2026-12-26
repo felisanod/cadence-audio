@@ -69,9 +69,9 @@ class AudioTest(unittest.TestCase):
 
     def test_local_transfer(self):
         with TemporaryDirectory() as tmp:
-            folder = Path(tmp)
+            folder = Path(tmp) / 'Música de prueba'
             subprocess.run([engine.converter(), '-loglevel', 'error', '-f', 'lavfi',
-                            '-i', 'sine=duration=1', folder/'tone.wav'], check=True)
+                            '-i', 'sine=duration=1', Path(tmp)/'tone.wav'], check=True)
             handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=tmp)
             with http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler) as server:
                 threading.Thread(target=server.serve_forever, daemon=True).start()

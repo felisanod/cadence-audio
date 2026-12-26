@@ -32,7 +32,6 @@ class XTest(unittest.TestCase):
             ('Video #2 is unavailable', 'video number'),
             ('HTTP Error 429: Too Many Requests', 'limiting requests'),
             ('HTTP Error 403: Forbidden', 'denied access'),
-            ('failed to load cookies', 'Chrome session'),
         ]
         for raw, expected in cases:
             with self.subTest(error=raw):
@@ -41,7 +40,8 @@ class XTest(unittest.TestCase):
 
     def test_chrome_is_optional(self):
         # Don't access an actual browser profile or read cookies during testing.
-        with TemporaryDirectory() as tmp, patch.object(engine.yt_dlp, 'YoutubeDL') as ydl:
+        with TemporaryDirectory() as tmp, patch.object(engine.yt_dlp, 'YoutubeDL') as ydl, \
+                patch.object(engine, 'chrome_profile_available', return_value=True):
             ydl.return_value.__enter__.return_value.extract_info.side_effect = DownloadError(
                 'This post requires authentication')
             for enabled, text in [(False, 'Use Chrome cookies'), (True, 'signed-in Chrome')]:

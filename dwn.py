@@ -1,14 +1,35 @@
 import math
+import os
 import sys
 from pathlib import Path
 
-from PyQt5.QtCore import Qt, QThread, pyqtSignal, QSettings, QUrl, QPointF, QTimer
+from PyQt5.QtCore import (Qt, QThread, pyqtSignal, QSettings, QUrl, QPointF,
+                          QTimer, QStandardPaths, QDir)
 from PyQt5.QtGui import QPainter, QColor, QPen, QIcon, QDesktopServices, QPolygonF
 from PyQt5.QtWidgets import (QApplication, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QPushButton, QLineEdit, QComboBox, QCheckBox, QFileDialog,
     QProgressBar, QMessageBox, QSizePolicy, QButtonGroup)
 
+# pythonw has no console. Libraries such as yt-dlp still expect file objects.
+if __name__ == '__main__' and sys.platform == 'win32':
+    os.environ.setdefault('DENO_NO_UPDATE_CHECK', '1')
+    if sys.stdout is None:
+        sys.stdout = open(os.devnull, 'w', encoding='utf-8')
+    if sys.stderr is None:
+        sys.stderr = open(os.devnull, 'w', encoding='utf-8')
+
 import engine
+
+QDir.addSearchPath('cadence', str(engine.ROOT))
+
+
+def default_folder(video):
+    if sys.platform == 'win32':
+        location = QStandardPaths.MoviesLocation if video else QStandardPaths.MusicLocation
+        folder = QStandardPaths.writableLocation(location)
+        if folder:
+            return Path(folder) / 'Cadence'
+    return Path.home() / ('Videos' if video else 'Music') / 'Cadence'
 
 
 class Cancelled(Exception):
@@ -86,7 +107,7 @@ QPushButton, QComboBox, QLineEdit { background:white; border:1px solid #cddad4;
  border-radius:8px; padding:0 14px; min-height:42px; }
 QPushButton { font-weight:bold; }
 QComboBox::drop-down { border:none; width:30px; }
-QComboBox::down-arrow { image:url(arrow.svg); width:14px; height:14px; }
+QComboBox::down-arrow { image:url(cadence:arrow.svg); width:14px; height:14px; }
 QPushButton:hover { background:#e1f2e9; }
 QPushButton:checked { background:#dbf5e8; color:#105440; border:2px solid #228668; }
 QPushButton:focus, QLineEdit:focus, QComboBox:focus { border:2px solid #228668; }
@@ -108,6 +129,7 @@ class Window(QWidget):
         self.setMinimumWidth(610)
         self.settings = QSettings('Cadence', 'Audio')
         self.worker = None
+        self.updates = None
         self.source = None
         self.restore_video = False
         layout = QVBoxLayout(self)
@@ -158,8 +180,8 @@ class Window(QWidget):
         self.limit.setToolTip('Choose the highest resolution available up to this limit.')
         self.limit.setMinimumWidth(175)
         self.rate.setMinimumWidth(175)
-        self.chrome = QCheckBox('Use Chrome cookies')
-        self.chrome.setToolTip('Use your local Chrome session for media requiring sign-in.')
+        self.chrome = QCheckBox()
+        self.update_chrome_option()
         row(self.quality, self.rate, self.limit, self.chrome)
         body.addSpacing(6)
         body.addWidget(QLabel('Save to', objectName='heading'))
@@ -177,6 +199,13 @@ class Window(QWidget):
         body.addSpacing(5)
         self.action = QPushButton('Download MP3', objectName='main', clicked=self.toggle)
         body.addWidget(self.action)
+        # The Debian package owns this installation path. Source and Windows
+        # builds must not try to run the privileged Debian installer.
+        if sys.platform.startswith('linux') and engine.ROOT == Path('/opt/cadence'):
+            from update_ui import UpdateController
+            self.updates = UpdateController(self)
+            row(QLabel(f'Version {self.updates.installed}', objectName='muted'),
+                self.updates.button)
         self.controls = [self.link, self.paste, self.change, self.chrome, self.rate,
                          self.audio, self.video, self.limit]
         self.video.toggled.connect(self.set_mode)
@@ -187,6 +216,19 @@ class Window(QWidget):
             self.audio.setChecked(True)
             self.set_mode(False)
         self.link.setFocus()
+
+    def update_chrome_option(self):
+        available = engine.chrome_profile_available()
+        self.chrome.setEnabled(available)
+        if available:
+            self.chrome.setText('Use Chrome cookies')
+            self.chrome.setToolTip('Use your local Chrome session for media requiring sign-in.')
+        else:
+            self.chrome.setChecked(False)
+            self.chrome.setText('No Chrome profile')
+            self.chrome.setToolTip('Public links can be tried without cookies. '
+                                   'The Windows app needs a Windows Chrome profile. '
+                                   'Under Wine, use the Linux app for Linux Chrome.')
 
     def detect_source(self, text):
         link = engine.parse_link(text.strip())
@@ -218,8 +260,7 @@ class Window(QWidget):
         self.quality.setText('Max resolution' if video else 'Audio bitrate')
         self.quality.setBuddy(self.limit if video else self.rate)
         self.folder_key = 'videoFolder' if video else 'folder'
-        default = 'Videos/Cadence' if video else 'Music/Cadence'
-        self.folder = Path(self.settings.value(self.folder_key, str(Path.home()/default)))
+        self.folder = Path(self.settings.value(self.folder_key, str(default_folder(video))))
         self.show_folder()
         self.action.setText('Download MP4' if video else 'Download MP3')
         self.update_status(0, 'Ready')
@@ -256,7 +297,7 @@ class Window(QWidget):
             self.start()
 
     def start(self):
-        if self.worker:
+        if self.worker or (self.updates and self.updates.installing):
             return
         url = self.link.text().strip()
         if not self.source:
@@ -289,6 +330,7 @@ class Window(QWidget):
         worker.deleteLater()
         for control in self.controls + [self.action]:
             control.setEnabled(True)
+        self.update_chrome_option()
         self.video.setEnabled(not self.source.audio_only)
         self.action.setText('Download MP4' if self.video.isChecked() else 'Download MP3')
         if worker.error:
@@ -301,6 +343,9 @@ class Window(QWidget):
             self.update_status(0, 'Download cancelled')
 
     def closeEvent(self, event):
+        if self.updates and not self.updates.close_requested():
+            event.ignore()
+            return
         if self.worker:
             event.ignore()
             self.toggle()
@@ -313,8 +358,9 @@ if __name__ == '__main__':
     app = QApplication(sys.argv)
     app.setStyle('Fusion')
     app.setPalette(app.style().standardPalette())
-    app.setStyleSheet(STYLE)
-    app.setWindowIcon(QIcon(str(engine.ROOT/'cadence.svg')))
+    app.setStyleSheet(STYLE.replace('DejaVu Sans', 'Segoe UI') if sys.platform == 'win32' else STYLE)
+    icon = engine.ROOT / 'cadence.ico'
+    app.setWindowIcon(QIcon(str(icon if icon.is_file() else engine.ROOT / 'cadence.svg')))
     window = Window()
     window.show()
     if '--smoke-test' in sys.argv:

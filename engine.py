@@ -3,6 +3,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import NamedTuple
@@ -16,7 +17,10 @@ from mutagen import MutagenError
 from mutagen.id3 import APIC, Frames, ID3, USLT
 
 ROOT = Path(__file__).resolve().parent
-DENO = ROOT / 'bin/deno'
+EXE_SUFFIX = '.exe' if os.name == 'nt' else ''
+DENO = ROOT / 'bin' / ('deno' + EXE_SUFFIX)
+FFMPEG = ROOT / 'bin' / 'media' / ('ffmpeg' + EXE_SUFFIX)
+PROCESS_FLAGS = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 VIDEO_RESOLUTIONS = (2160, 1440, 1080, 720, 480, 360, 240, 144)
 PLATFORMS = {
     'YouTube': ('youtube.com', 'www.youtube.com', 'music.youtube.com', 'm.youtube.com',
@@ -98,12 +102,28 @@ def valid_url(url):
     return parse_link(url) is not None
 
 
+def chrome_profile_available():
+    """On Windows, check only the profile directory yt-dlp would use."""
+    if sys.platform != 'win32':
+        return True
+    local = os.environ.get('LOCALAPPDATA')
+    return bool(local and (Path(local) / 'Google/Chrome/User Data').is_dir())
+
+
+def chrome_error_message(error):
+    details = str(error).lower()
+    if isinstance(error, CookieLoadError) or any(text in details for text in (
+            'failed to load cookies', 'could not find chrome cookies database',
+            'could not copy chrome cookie database')):
+        return ('Cadence could not read the Chrome session. For a public link, '
+                'turn off “Use Chrome cookies” and try again. For sign-in, '
+                'check that Chrome has a profile on this system.')
+    return None
+
+
 def x_error_message(error, chrome):
     """Explain known X failures and preserve unrecognized downloader errors."""
     message = str(error).lower()
-    if isinstance(error, CookieLoadError) or 'failed to load cookies' in message:
-        return ('Cadence could not read your Chrome session. Check your Chrome profile '
-                'or turn off “Use Chrome cookies” for a public post.')
     if isinstance(error, TimeoutError) or any(term in message for term in (
             'timed out', 'timeout', 'connection refused', 'network is unreachable',
             'name resolution', 'failed to resolve', 'connection reset')):
@@ -118,6 +138,8 @@ def x_error_message(error, chrome):
                                         'not authorized', 'login required', 'http error 401')):
         if chrome:
             return 'X requires sign-in. Check that the post opens in your signed-in Chrome profile.'
+        if not chrome_profile_available():
+            return 'X requires sign-in. Cadence could not find a Windows Chrome profile.'
         return ('X requires sign-in. If you can view the post in Chrome, '
                 'enable “Use Chrome cookies” and try again.')
     if 'no video could be found' in message or 'is not a video' in message:
@@ -133,8 +155,8 @@ def x_error_message(error, chrome):
 
 
 def converter():
-    if (ROOT / 'bin/media/ffmpeg').exists():
-        return ROOT / 'bin/media/ffmpeg'
+    if FFMPEG.is_file():
+        return FFMPEG
     import imageio_ffmpeg
     return imageio_ffmpeg.get_ffmpeg_exe()
 
@@ -204,7 +226,7 @@ def cover_image(ydl, info):
             [converter(), '-loglevel', 'error', '-f', 'image2pipe', '-i', 'pipe:0',
              '-frames:v', '1', '-vf', 'scale=1000:1000:force_original_aspect_ratio=decrease',
              '-c:v', 'mjpeg', '-q:v', '3', '-f', 'image2pipe', 'pipe:1'],
-            input=data, capture_output=True, timeout=8)
+            input=data, capture_output=True, timeout=8, creationflags=PROCESS_FLAGS)
         if result.returncode == 0 and result.stdout.startswith(b'\xff\xd8'):
             return result.stdout
     except Exception:
@@ -240,7 +262,8 @@ def convert(source, target, rate, title, check):
 
 def run_ffmpeg(command, check):
     check()
-    with subprocess.Popen(command, stderr=subprocess.PIPE, text=True) as process:
+    with subprocess.Popen(command, stderr=subprocess.PIPE, encoding='utf-8',
+                          errors='replace', creationflags=PROCESS_FLAGS) as process:
         try:
             while True:
                 try:
@@ -290,7 +313,8 @@ def probe_video(path):
     result = subprocess.run(
         [converter(), '-nostdin', '-v', 'error', '-i', path, '-map', '0:v:0',
          '-map', '0:a:0?', '-frames:v', '1', '-frames:a', '1', '-c', 'copy',
-         '-f', 'framecrc', '-'], capture_output=True, text=True, timeout=15)
+         '-f', 'framecrc', '-'], capture_output=True, encoding='utf-8', errors='replace',
+        timeout=15, creationflags=PROCESS_FLAGS)
     dimensions = re.search(r'#dimensions 0: (\d+)x(\d+)', result.stdout)
     if result.returncode or not dimensions:
         raise ValueError('Could not read the video. Try a direct link to a video post.')
@@ -355,7 +379,9 @@ def download(url, folder, rate, chrome, update, check, *, video_limit=None):
             update(percent, label + (f'   ·   {speed / 1048576:.1f} MB/s' if speed else ''))
 
     with TemporaryDirectory(dir=folder, prefix='.cadence-') as tmp:
-        name = '%(title).150B [%(id).64B]'
+        # Leave space for temporary files and duplicate suffixes on Windows.
+        name = ('%(title).100B [%(id).32B]' if os.name == 'nt'
+                else '%(title).150B [%(id).64B]')
         opts = dict(format=select_video if video else select_audio, paths={'home': tmp},
                     outtmpl='stream-%(format_id)s.%(ext)s' if video else name + '.%(ext)s',
                     noplaylist=True,
@@ -368,7 +394,9 @@ def download(url, folder, rate, chrome, update, check, *, video_limit=None):
             try:
                 info = ydl.extract_info(link.url, download=True)
             except (DownloadError, CookieLoadError, TimeoutError) as exc:
-                message = x_error_message(exc, chrome) if link.platform == 'X' else None
+                message = chrome_error_message(exc) if chrome else None
+                if not message and link.platform == 'X':
+                    message = x_error_message(exc, chrome)
                 if message:
                     raise ValueError(message) from exc
                 raise
