@@ -117,11 +117,12 @@ class UpdateController(QObject):
                 QMessageBox.information(self.window, 'Cadence is up to date',
                                         f'No newer stable release found. You have {self.installed}.')
             return
-        # Never disrupt an active media download. The user can click the button later.
+        # The user can check again when the current media request finishes.
         if self.window.worker:
             if self.manual:
                 QMessageBox.information(self.window, 'Update available',
-                                        f'Cadence {self.release.version} is available. Finish your download first.')
+                                        f'Cadence {self.release.version} is available. '
+                                        'Finish the preview or download first.')
             return
         # A postponed release stays quiet for a day unless the user checks manually.
         if not self.manual:

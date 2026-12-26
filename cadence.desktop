@@ -7,5 +7,5 @@ Exec=/usr/bin/cadence
 Icon=cadence
 Terminal=false
 Categories=AudioVideo;
-Keywords=Music;YouTube;TikTok;Instagram;Facebook;Twitter;SoundCloud;Download;MP3;MP4;Video;
+Keywords=Music;YouTube;TikTok;Instagram;Facebook;Twitter;Pinterest;SoundCloud;Download;MP3;MP4;Video;
 StartupWMClass=cadence

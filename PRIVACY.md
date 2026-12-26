@@ -1,10 +1,10 @@
 Cadence privacy policy
 ======================
 
-Downloading media
------------------
+Previews and downloads
+----------------------
 
-When you start a download, Cadence sends the link to the selected service through yt-dlp. The service and its media, redirect and artwork providers can receive your IP address, request headers, the requested URLs and the time of the request. Cadence does not run a media relay or analytics service.
+Pasting a link checks its format locally. When you choose Preview or start a download, Cadence contacts the selected service. The service and its media, redirect and artwork providers can receive your IP address, request headers, the requested URLs and the time of the request. Preview fetches details and artwork without saving a media file. Cadence does not run a media relay or analytics service.
 
 "Use Chrome cookies" is optional and off by default. Leave it off for public links. If you enable it, yt-dlp reads the local Chrome cookie store and can send matching cookies to the requested sites. Those sites may associate requests with your signed-in account. Cadence clears the choice when you switch services or restart the app. Turning it off does not sign you out of Chrome.
 
@@ -30,6 +30,8 @@ TikTok https://www.tiktok.com/legal/privacy-policy/
 Instagram and Facebook https://www.facebook.com/privacy/policy/
 
 X https://x.com/en/privacy
+
+Pinterest https://policy.pinterest.com/en/privacy-policy
 
 SoundCloud https://soundcloud.com/pages/privacy
 

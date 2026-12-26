@@ -113,6 +113,18 @@ class VideoTest(unittest.TestCase):
                 self.assertTrue(reopened.video.isEnabled())
                 self.assertTrue(reopened.video.isChecked())
                 self.assertEqual(reopened.source_label.text(), 'Instagram')
+                reopened.chrome.setChecked(True)
+                reopened.link.setText('https://pin.it/ABC123')
+                self.assertFalse(reopened.chrome.isChecked())
+                self.assertEqual(reopened.source_label.text(), 'Pinterest')
+                self.assertTrue(reopened.video.isEnabled())
+                self.assertEqual(reopened.limit.currentData(), 480)
+                reopened.audio.click()
+                self.assertEqual(reopened.action.text(), 'Download MP3')
+                reopened.link.setText('https://www.pinterest.com/user/board/')
+                reopened.start()
+                self.assertIsNone(reopened.worker)
+                self.assertIn('single video Pin', reopened.status.text())
                 reopened.close()
 
     def test_resolution_limits(self):
