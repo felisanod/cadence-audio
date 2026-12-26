@@ -37,6 +37,8 @@ class PlatformTest(unittest.TestCase):
             ('Facebook', 'FacebookReel', 'https://www.facebook.com/reel/12345'),
             ('X', 'Twitter', 'https://x.com/example/status/1234567890?s=20'),
             ('X', 'Twitter', 'https://twitter.com/example/status/12345/video/1'),
+            ('Pinterest', 'Pinterest', 'https://www.pinterest.com/pin/1234567890/'),
+            ('Pinterest', 'Pinterest', 'https://pinterest.co.uk/pin/summer-trip--123456/'),
             ('SoundCloud', 'Soundcloud', 'https://soundcloud.com/artist/track/?si=x'),
         ]
         for platform, extractor, url in cases:
@@ -51,6 +53,7 @@ class PlatformTest(unittest.TestCase):
                 ('https://fb.watch/abc/', 'Facebook'),
                 ('https://www.facebook.com/share/r/ABC/', 'Facebook'),
                 ('https://instagram.com/share/reel/ABC/', 'Instagram'),
+                ('https://pin.it/AbCd123', 'Pinterest'),
                 ('https://on.soundcloud.com/ABC', 'SoundCloud'),
                 ('https://youtu.be/BaW_jenozKc?list=ABC', 'YouTube')]:
             self.assertEqual(engine.parse_link(url).platform, platform)

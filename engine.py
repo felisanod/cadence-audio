@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 from typing import NamedTuple
 from urllib.parse import parse_qs, urlsplit
 
+import requests
 import yt_dlp
 from yt_dlp.cookies import CookieLoadError
 from yt_dlp.extractor import get_info_extractor
@@ -31,6 +32,7 @@ PLATFORMS = {
                  'fb.watch'),
     'X': ('x.com', 'www.x.com', 'm.x.com', 'mobile.x.com', 'twitter.com', 'www.twitter.com',
           'm.twitter.com', 'mobile.twitter.com'),
+    'Pinterest': ('pinterest.com', 'www.pinterest.com', 'pin.it'),
     'SoundCloud': ('soundcloud.com', 'www.soundcloud.com', 'm.soundcloud.com',
                    'on.soundcloud.com'),
 }
@@ -43,7 +45,7 @@ EXTRACTORS = {
 }
 ARTWORK_DOMAINS = ('ytimg.com', 'ggpht.com', 'googleusercontent.com', 'sndcdn.com',
                    'twimg.com', 'fbcdn.net', 'cdninstagram.com', 'tiktokcdn.com',
-                   'tiktokcdn-us.com', 'tiktokcdn-eu.com')
+                   'tiktokcdn-us.com', 'tiktokcdn-eu.com', 'pinimg.com')
 
 
 class MediaLink(NamedTuple):
@@ -53,6 +55,28 @@ class MediaLink(NamedTuple):
     @property
     def audio_only(self):
         return self.platform == 'SoundCloud'
+
+
+def platform_for_host(host):
+    site = next((name for name, hosts in PLATFORMS.items() if host in hosts), None)
+    if not site and host and re.fullmatch(r'(?:(?:www|m|[a-z]{2})\.)?pinterest\.[a-z.]+', host):
+        # Recognize regional domains only when the bundled extractor supports them.
+        if get_info_extractor('Pinterest').suitable(f'https://{host}/pin/1/'):
+            return 'Pinterest'
+    return site
+
+
+def parse_pin(host, path):
+    if host == 'pin.it':
+        if re.fullmatch(r'/[A-Za-z0-9_-]+/?', path):
+            return MediaLink('Pinterest', 'https://pin.it' + path.rstrip('/'))
+        return None
+    # A shared Pin may include a title slug, /sent/ and tracking parameters.
+    # Keep only the numeric ID and reject extra paths instead of matching a prefix.
+    pin = re.fullmatch(r'/pin/(?:(?:[\w-]|%[0-9a-fA-F]{2})+--)?([0-9]+)(?:/sent)?/?', path)
+    if pin:
+        return MediaLink('Pinterest', f'https://www.pinterest.com/pin/{pin[1]}/')
+    return None
 
 
 def parse_link(url):
@@ -67,9 +91,11 @@ def parse_link(url):
             return None
     except ValueError:
         return None
-    site = next((name for name, hosts in PLATFORMS.items() if host in hosts), None)
+    site = platform_for_host(host)
     if not site:
         return None
+    if site == 'Pinterest':
+        return parse_pin(host, u.path)
     if host in ('tiktok.com', 'm.tiktok.com'):
         host = 'www.tiktok.com'
     if site == 'SoundCloud':
@@ -100,6 +126,28 @@ def parse_link(url):
 
 def valid_url(url):
     return parse_link(url) is not None
+
+
+def resolve_pin_share(url, check):
+    """Follow only Pinterest's shortener, never a board or an external redirect."""
+    code = urlsplit(url).path.strip('/')
+    api = f'https://api.pinterest.com/url_shortener/{code}/redirect/'
+    for endpoint in (url, api):
+        check()
+        try:
+            with requests.get(endpoint, allow_redirects=False, stream=True, timeout=15) as response:
+                target = response.headers['Location'] if response.is_redirect else ''
+        except requests.RequestException as exc:
+            raise ValueError('Could not open the Pinterest share link. '
+                             'Try the full link to the video Pin.') from exc
+        if endpoint == url and target.rstrip('/') == api.rstrip('/'):
+            continue
+        link = parse_link(target)
+        if link and link.platform == 'Pinterest' and urlsplit(link.url).hostname != 'pin.it':
+            return link
+        break
+    raise ValueError('This Pinterest share link did not open a single Pin. '
+                     'Copy the full link to a video Pin.')
 
 
 def chrome_profile_available():
@@ -341,6 +389,10 @@ def download(url, folder, rate, chrome, update, check, *, video_limit=None):
     link = parse_link(url)
     if not link:
         raise ValueError('Paste a supported link to a video, post or track.')
+    if urlsplit(link.url).hostname == 'pin.it':
+        update(-1, 'Opening Pinterest share link…')
+        link = resolve_pin_share(link.url, check)
+        check()
     # None keeps the original MP3 mode. Zero means unrestricted video.
     video = video_limit is not None
     if video and link.audio_only:
@@ -397,6 +449,10 @@ def download(url, folder, rate, chrome, update, check, *, video_limit=None):
                 message = chrome_error_message(exc) if chrome else None
                 if not message and link.platform == 'X':
                     message = x_error_message(exc, chrome)
+                if (not message and link.platform == 'Pinterest'
+                        and 'no video formats' in str(exc).lower()):
+                    message = ('No playable video found in this Pin. '
+                               'Choose a Pinterest video Pin instead of a still image.')
                 if message:
                     raise ValueError(message) from exc
                 raise
@@ -410,6 +466,11 @@ def download(url, folder, rate, chrome, update, check, *, video_limit=None):
                 stem = Path(ydl.prepare_filename(info, outtmpl=name + '.mp4')).stem
                 size = resolution(selected[0])
             else:
+                src = Path(streams[0]['filepath'])
+                # Direct Pinterest MP4s can omit codec details even for silent Pins.
+                if link.platform == 'Pinterest' and streams[0].get('acodec') is None:
+                    if not probe_video(src)[1]:
+                        raise ValueError('This Pin has no audio track. Choose Video · MP4 instead.')
                 update(-1, 'Fetching cover art…')
                 cover = cover_image(ydl, info)
         check()
@@ -427,7 +488,6 @@ def download(url, folder, rate, chrome, update, check, *, video_limit=None):
             output = Path(tmp) / 'converted.mp4'
             save_video(streams, output, info['title'], check, silent=silent)
         else:
-            src = Path(streams[0]['filepath'])
             stem = src.stem
             update(-1, 'Converting to MP3…')
             output = Path(tmp) / 'converted.mp3'

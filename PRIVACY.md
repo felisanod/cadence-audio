@@ -31,6 +31,8 @@ Instagram and Facebook https://www.facebook.com/privacy/policy/
 
 X https://x.com/en/privacy
 
+Pinterest https://policy.pinterest.com/en/privacy-policy
+
 SoundCloud https://soundcloud.com/pages/privacy
 
 GitHub https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement

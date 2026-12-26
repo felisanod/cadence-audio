@@ -159,7 +159,7 @@ class Window(QWidget):
         self.link.returnPressed.connect(self.start)
         self.paste = QPushButton('Paste', clicked=self.clipboard)
         row(self.link, self.paste)
-        body.addWidget(QLabel('   ·   '.join(engine.PLATFORMS), objectName='muted'))
+        body.addWidget(QLabel('   ·   '.join(engine.PLATFORMS), objectName='muted', wordWrap=True))
         body.addSpacing(6)
         self.modes = QButtonGroup(self)
         self.audio = QPushButton('Audio  ·  MP3', checkable=True)
@@ -250,7 +250,8 @@ class Window(QWidget):
         elif label == 'X':
             label += '  ·  Experimental'
         self.source_label.setText(label)
-        self.update_status(0, 'Ready')
+        hint = 'Video Pins only. Choose MP4 for silent videos.' if label == 'Pinterest' else 'Ready'
+        self.update_status(0, hint)
 
     def set_mode(self, video):
         self.cover.video = video
@@ -301,7 +302,10 @@ class Window(QWidget):
             return
         url = self.link.text().strip()
         if not self.source:
-            self.update_status(0, 'Paste a direct media link from one of the listed sites.')
+            if engine.platform_for_host(QUrl(url).host()) == 'Pinterest':
+                self.update_status(0, 'Paste a single video Pin. Boards and profiles aren’t supported.')
+            else:
+                self.update_status(0, 'Paste a direct media link from one of the listed sites.')
             self.link.setFocus()
             return
         for control in self.controls:
