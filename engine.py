@@ -1,4 +1,5 @@
 import logging
+import math
 import os
 import re
 import shutil
@@ -385,7 +386,8 @@ def save_video(streams, target, title, check, *, silent=False):
     run_ffmpeg(command, check)
 
 
-def download(url, folder, rate, chrome, update, check, *, video_limit=None):
+def resolve_media(url, update, check):
+    check()
     link = parse_link(url)
     if not link:
         raise ValueError('Paste a supported link to a video, post or track.')
@@ -393,6 +395,107 @@ def download(url, folder, rate, chrome, update, check, *, video_limit=None):
         update(-1, 'Opening Pinterest share link…')
         link = resolve_pin_share(link.url, check)
         check()
+    return link
+
+
+def media_options(chrome, **options):
+    opts = dict(noplaylist=True, playlist_items='1', quiet=True, noprogress=True,
+                no_color=True, socket_timeout=15, retries=3, fixup='never',
+                ffmpeg_location=str(converter()), js_runtimes={'deno': {'path': str(DENO)}},
+                **options)
+    if chrome:
+        opts['cookiesfrombrowser'] = ('chrome',)
+    return opts
+
+
+def extract_media(ydl, link, chrome, check, *, download):
+    """Use the same first item and site-specific errors for previews and downloads."""
+    check()
+    try:
+        info = ydl.extract_info(link.url, download=download)
+    except (DownloadError, CookieLoadError, TimeoutError) as exc:
+        message = chrome_error_message(exc) if chrome else None
+        if not message and link.platform == 'X':
+            message = x_error_message(exc, chrome)
+        if (not message and link.platform == 'Pinterest'
+                and 'no video formats' in str(exc).lower()):
+            message = ('No playable video found in this Pin. '
+                       'Choose a Pinterest video Pin instead of a still image.')
+        if message:
+            raise ValueError(message) from exc
+        raise
+    check()
+    while info and 'entries' in info:
+        info = next(iter(info['entries'] or []), None)
+    if not info or (download and not info.get('requested_downloads')):
+        raise ValueError(f'No downloadable media found. Try a direct {link.platform} link.')
+    return info
+
+
+class MediaPreview(NamedTuple):
+    title: str
+    creator: str
+    duration: str
+    video: str
+    audio: str
+    thumbnail: bytes | None
+
+
+def preview_details(info, audio_only, thumbnail):
+    """Keep display data only. Stream URLs and request headers stay out of the UI."""
+    def field(*names, default):
+        for name in names:
+            value = info.get(name)
+            if isinstance(value, str) and value.strip():
+                return ' '.join(value.split())
+        return default
+
+    def positive(value):
+        return isinstance(value, (int, float)) and value > 0 and math.isfinite(value)
+
+    seconds = info.get('duration')
+    duration = 'Duration unknown'
+    if info.get('is_live'):
+        duration = 'Live'
+    elif positive(seconds):
+        hours, rest = divmod(round(seconds), 3600)
+        minutes, seconds = divmod(rest, 60)
+        duration = (f'{hours}:{minutes:02}' if hours else str(minutes)) + f':{seconds:02}'
+
+    formats = [f for f in info.get('formats') or [info]
+               if not f.get('has_drm') and f.get('vcodec') != 'images'
+               and f.get('ext') != 'mhtml']
+    videos = [f for f in formats if not audio_only and f.get('vcodec') != 'none']
+    audio = [f for f in formats if f.get('acodec') != 'none']
+    sizes = {size for size in map(resolution, videos) if positive(size)}
+    rates = set()
+    for f in audio:
+        # Combined-stream tbr includes the video bitrate.
+        rate = f.get('abr') or (f.get('tbr') if f.get('vcodec') == 'none' else None)
+        if positive(rate):
+            rates.add(round(rate))
+    video_text = '  ·  '.join(f'{n}p' for n in sorted(sizes, reverse=True))
+    audio_text = '  ·  '.join(f'{n} kbps' for n in sorted(rates, reverse=True))
+    return MediaPreview(
+        field('title', 'track', default='Untitled'),
+        field('channel', 'uploader', 'creator', 'artist', 'uploader_id', default='Unknown creator'),
+        duration, video_text or ('Resolution unknown' if videos else ''),
+        audio_text or ('Bitrate unknown' if audio else 'No audio track'), thumbnail)
+
+
+def preview(url, chrome, update, check):
+    link = resolve_media(url, update, check)
+    opts = media_options(chrome, skip_download=True, check_formats=False, format='best*')
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        info = extract_media(ydl, link, chrome, check, download=False)
+        update(-1, 'Loading thumbnail…')
+        thumbnail = cover_image(ydl, info)
+        check()
+        return preview_details(info, link.audio_only, thumbnail)
+
+
+def download(url, folder, rate, chrome, update, check, *, video_limit=None):
+    link = resolve_media(url, update, check)
     # None keeps the original MP3 mode. Zero means unrestricted video.
     video = video_limit is not None
     if video and link.audio_only:
@@ -434,33 +537,11 @@ def download(url, folder, rate, chrome, update, check, *, video_limit=None):
         # Leave space for temporary files and duplicate suffixes on Windows.
         name = ('%(title).100B [%(id).32B]' if os.name == 'nt'
                 else '%(title).150B [%(id).64B]')
-        opts = dict(format=select_video if video else select_audio, paths={'home': tmp},
-                    outtmpl='stream-%(format_id)s.%(ext)s' if video else name + '.%(ext)s',
-                    noplaylist=True,
-                    playlist_items='1', quiet=True, noprogress=True, no_color=True,
-                    socket_timeout=15, retries=3, fixup='never', ffmpeg_location=str(converter()),
-                    js_runtimes={'deno': {'path': str(DENO)}}, progress_hooks=[progress])
-        if chrome:
-            opts['cookiesfrombrowser'] = ('chrome',)
+        opts = media_options(chrome, format=select_video if video else select_audio,
+                             paths={'home': tmp}, progress_hooks=[progress],
+                             outtmpl='stream-%(format_id)s.%(ext)s' if video else name + '.%(ext)s')
         with yt_dlp.YoutubeDL(opts) as ydl:
-            try:
-                info = ydl.extract_info(link.url, download=True)
-            except (DownloadError, CookieLoadError, TimeoutError) as exc:
-                message = chrome_error_message(exc) if chrome else None
-                if not message and link.platform == 'X':
-                    message = x_error_message(exc, chrome)
-                if (not message and link.platform == 'Pinterest'
-                        and 'no video formats' in str(exc).lower()):
-                    message = ('No playable video found in this Pin. '
-                               'Choose a Pinterest video Pin instead of a still image.')
-                if message:
-                    raise ValueError(message) from exc
-                raise
-            check()
-            while info and 'entries' in info:
-                info = next(iter(info['entries'] or []), None)
-            if not info or not info.get('requested_downloads'):
-                raise ValueError(f'No downloadable media found. Try a direct {link.platform} link.')
+            info = extract_media(ydl, link, chrome, check, download=True)
             streams = info['requested_downloads']
             if video:
                 stem = Path(ydl.prepare_filename(info, outtmpl=name + '.mp4')).stem

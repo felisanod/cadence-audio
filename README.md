@@ -16,6 +16,12 @@ Cadence saves individual media links as MP3 audio or MP4 video on Windows 10/11 
 
 Use a direct link if a share link fails to redirect. For multi-item posts, Cadence requests the first item by default. Availability depends on the site, network, sign-in requirements and the bundled yt-dlp version.
 
+### Preview a link
+
+Paste a link and click **Preview** beside **Paste**. The header shows the thumbnail, title, creator, duration, video resolutions and audio bitrates the site reports. Hover over long text to see it in full. Source bitrates can differ from the MP3 bitrate you choose. Some sites omit details, and Cadence may only detect a silent video during download.
+
+Preview requests details and artwork without saving the media file. Click **Hide** to dismiss it. Changing the link or Chrome cookie setting clears the preview. You can skip Preview and download directly.
+
 ### Pinterest
 
 Open a video Pin and choose **Share → Copy link**. Paste the `pin.it` link or the full `pinterest.com/pin/…` address into Cadence. Choose **Video · MP4** to save the video or **Audio · MP3** to save its sound. Silent Pins can only be saved as MP4. Still images, boards and profiles are unsupported.

@@ -1,14 +1,15 @@
 import math
 import os
 import sys
+from html import escape
 from pathlib import Path
 
 from PyQt5.QtCore import (Qt, QThread, pyqtSignal, QSettings, QUrl, QPointF,
                           QTimer, QStandardPaths, QDir)
-from PyQt5.QtGui import QPainter, QColor, QPen, QIcon, QDesktopServices, QPolygonF
+from PyQt5.QtGui import QPainter, QColor, QPen, QIcon, QDesktopServices, QPolygonF, QPixmap
 from PyQt5.QtWidgets import (QApplication, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QPushButton, QLineEdit, QComboBox, QCheckBox, QFileDialog,
-    QProgressBar, QMessageBox, QSizePolicy, QButtonGroup)
+    QProgressBar, QMessageBox, QSizePolicy, QButtonGroup, QFrame, QGridLayout)
 
 # pythonw has no console. Libraries such as yt-dlp still expect file objects.
 if __name__ == '__main__' and sys.platform == 'win32':
@@ -39,24 +40,30 @@ class Cancelled(Exception):
 class Worker(QThread):
     progress = pyqtSignal(int, str)
 
-    def __init__(self, *args, video_limit=None):
+    def __init__(self, *args, video_limit=None, preview=False):
         super().__init__()
         self.args = args
         self.video_limit = video_limit
+        self.preview = preview
+        self.cancelled = False
         self.error = ''
         self.result = None
 
     def check(self):
-        if self.isInterruptionRequested():
+        if self.cancelled or self.isInterruptionRequested():
             raise Cancelled()
 
     def run(self):
         try:
-            self.result = engine.download(*self.args, self.progress.emit, self.check,
-                                          video_limit=self.video_limit)
+            if self.preview:
+                self.result = engine.preview(*self.args, self.progress.emit, self.check)
+            else:
+                self.result = engine.download(*self.args, self.progress.emit, self.check,
+                                              video_limit=self.video_limit)
         except Exception as exc:
             if not self.isInterruptionRequested():
-                self.error = str(exc) or 'Unable to save this file.'
+                self.error = str(exc) or ('Could not read media details.' if self.preview
+                                          else 'Unable to save this file.')
 
 
 class Cover(QWidget):
@@ -96,11 +103,102 @@ class Cover(QWidget):
             p.drawEllipse(QPointF(), r, r)
 
 
+class PreviewLine(QLabel):
+    """Fit site-provided text without letting long titles widen the window."""
+    def __init__(self, name, *, two_lines=False):
+        super().__init__(objectName=name)
+        self.setTextFormat(Qt.PlainText)
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.two_lines = two_lines
+        self.full_text = ''
+
+    def display(self, text):
+        self.full_text = text
+        self.setAccessibleName(text)
+        self.setToolTip(f'<p>{escape(text)}</p>' if text else '')
+        self.fit_text()
+
+    def fit_text(self):
+        metrics = self.fontMetrics()
+        text = metrics.elidedText(self.full_text, Qt.ElideRight, self.width())
+        if self.two_lines and text != self.full_text:
+            split = self.full_text.rfind(' ', 0, len(text))
+            if split > 0:
+                second = metrics.elidedText(self.full_text[split+1:], Qt.ElideRight, self.width())
+                text = self.full_text[:split] + '\n' + second
+        self.setText(text)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.fit_text()
+
+
+class PreviewHeader(QFrame):
+    def __init__(self):
+        super().__init__(objectName='previewHeader')
+        self.setFixedHeight(136)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(32, 12, 32, 12)
+        row.setSpacing(20)
+        self.art = QLabel(objectName='art', alignment=Qt.AlignCenter)
+        self.art.setFixedSize(144, 104)
+        row.addWidget(self.art)
+        grid = QGridLayout()
+        grid.setColumnStretch(1, 1)
+        grid.setHorizontalSpacing(12)
+        grid.setVerticalSpacing(2)
+        row.addLayout(grid, 1)
+        self.title = PreviewLine('previewTitle', two_lines=True)
+        self.creator = PreviewLine('previewCreator')
+        self.duration = QLabel(objectName='duration')
+        grid.addWidget(self.title, 0, 0, 1, 2)
+        grid.addWidget(self.duration, 0, 2, Qt.AlignRight | Qt.AlignTop)
+        grid.addWidget(self.creator, 1, 0, 1, 3)
+        self.video_label = QLabel('Video', objectName='previewKey')
+        self.video = PreviewLine('previewValue')
+        self.audio = PreviewLine('previewValue')
+        grid.addWidget(self.video_label, 2, 0)
+        grid.addWidget(self.video, 2, 1, 1, 2)
+        grid.addWidget(QLabel('Audio', objectName='previewKey'), 3, 0)
+        grid.addWidget(self.audio, 3, 1, 1, 2)
+
+    def display(self, details):
+        image = QPixmap()
+        if details.thumbnail and image.loadFromData(details.thumbnail, 'JPEG'):
+            self.art.setPixmap(image.scaled(self.art.size(), Qt.KeepAspectRatio,
+                                            Qt.SmoothTransformation))
+            self.art.setAccessibleName('Media thumbnail')
+        else:
+            self.art.setPixmap(QIcon('cadence:cadence.svg').pixmap(64, 64))
+            self.art.setAccessibleName('Thumbnail unavailable')
+        self.title.display(details.title)
+        self.creator.display(details.creator)
+        self.duration.setText(details.duration)
+        self.video_label.setVisible(bool(details.video))
+        self.video.setVisible(bool(details.video))
+        self.video.display(details.video)
+        self.audio.display(details.audio)
+
+    def clear(self):
+        self.art.clear()
+        self.duration.clear()
+        for line in (self.title, self.creator, self.video, self.audio):
+            line.display('')
+
+
 STYLE = """
 QWidget { color:#183733; font: 14px "DejaVu Sans"; }
 #window { background:#f7f8f4; }
 #title { font-size:35px; font-weight:bold; color:white; }
 #subtitle { color:#a6e8ce; font-size:15px; }
+#previewHeader { background:#103b38; }
+#art { background:#0a2c2a; border-radius:8px; }
+#previewTitle { color:white; font-size:18px; font-weight:bold; }
+#previewCreator { color:#a6e8ce; }
+#duration { color:white; font-size:13px; font-weight:bold; background:#285451;
+ border-radius:6px; padding:4px 8px; }
+#previewKey { color:#8dd1bb; font-size:13px; font-weight:bold; }
+#previewValue { color:white; font-size:13px; }
 #heading { font-weight:bold; }
 #source { color:#14674f; font-size:13px; font-weight:bold; }
 QPushButton, QComboBox, QLineEdit { background:white; border:1px solid #cddad4;
@@ -141,6 +239,9 @@ class Window(QWidget):
         header.addWidget(QLabel('Cadence', objectName='title'))
         header.addWidget(QLabel('Universal media downloader', objectName='subtitle'))
         layout.addWidget(self.cover)
+        self.details = PreviewHeader()
+        self.details.hide()
+        layout.addWidget(self.details)
         body = QVBoxLayout()
         body.setContentsMargins(32, 20, 32, 24)
         body.setSpacing(10)
@@ -158,7 +259,11 @@ class Window(QWidget):
         self.link.setClearButtonEnabled(True)
         self.link.returnPressed.connect(self.start)
         self.paste = QPushButton('Paste', clicked=self.clipboard)
-        row(self.link, self.paste)
+        self.preview = QPushButton('Preview', clicked=self.toggle_preview)
+        self.preview.setMinimumWidth(self.preview.sizeHint().width())
+        self.preview.setToolTip('Show or hide media details without saving a file.')
+        self.preview.setEnabled(False)
+        row(self.link, self.paste, self.preview)
         body.addWidget(QLabel('   ·   '.join(engine.PLATFORMS), objectName='muted', wordWrap=True))
         body.addSpacing(6)
         self.modes = QButtonGroup(self)
@@ -210,6 +315,7 @@ class Window(QWidget):
                          self.audio, self.video, self.limit]
         self.video.toggled.connect(self.set_mode)
         self.link.textChanged.connect(self.detect_source)
+        self.chrome.toggled.connect(self.clear_preview)
         if self.settings.value('mode') == 'mp4':
             self.video.setChecked(True)
         else:
@@ -235,6 +341,7 @@ class Window(QWidget):
         if self.source and (not link or self.source.platform != link.platform):
             self.chrome.setChecked(False)
         self.source = link
+        self.clear_preview()
         audio_only = bool(link and link.audio_only)
         if audio_only and self.video.isChecked():
             self.restore_video = True
@@ -264,7 +371,8 @@ class Window(QWidget):
         self.folder = Path(self.settings.value(self.folder_key, str(default_folder(video))))
         self.show_folder()
         self.action.setText('Download MP4' if video else 'Download MP3')
-        self.update_status(0, 'Ready')
+        if not self.worker:
+            self.update_status(0, 'Ready')
 
     def clipboard(self):
         self.link.setText(QApplication.clipboard().text().strip())
@@ -291,11 +399,40 @@ class Window(QWidget):
 
     def toggle(self):
         if self.worker:
+            self.worker.cancelled = True
             self.worker.requestInterruption()
-            self.action.setText('Cancelling…')
-            self.action.setEnabled(False)
+            button = self.preview if self.worker.preview else self.action
+            button.setText('Cancelling…')
+            button.setEnabled(False)
         else:
             self.start()
+
+    def clear_preview(self):
+        if self.worker and self.worker.preview:
+            self.toggle()
+        if not self.details.isHidden():
+            self.details.hide()
+            self.details.clear()
+            self.cover.show()
+            self.update_status(0, 'Ready')
+        if not self.worker:
+            self.preview.setText('Preview')
+            self.preview.setEnabled(bool(self.source))
+
+    def toggle_preview(self):
+        if self.worker:
+            if self.worker.preview:
+                self.toggle()
+            return
+        if not self.details.isHidden():
+            self.clear_preview()
+            return
+        if not self.source or (self.updates and self.updates.installing):
+            return
+        self.preview.setText('Cancel')
+        self.action.setEnabled(False)
+        self.worker = Worker(self.link.text().strip(), self.chrome.isChecked(), preview=True)
+        self.run_worker()
 
     def start(self):
         if self.worker or (self.updates and self.updates.installing):
@@ -310,13 +447,17 @@ class Window(QWidget):
             return
         for control in self.controls:
             control.setEnabled(False)
+        self.preview.setEnabled(False)
         self.settings.setValue('rate', self.rate.currentIndex())
         self.settings.setValue('videoLimit', self.limit.currentData())
         self.settings.setValue('mode', 'mp4' if self.video.isChecked() else 'mp3')
         self.action.setText('Cancel download')
-        self.update_status(-1, f'Reading {self.source.platform} details…')
         self.worker = Worker(url, self.folder, self.rate.currentData(), self.chrome.isChecked(),
                              video_limit=self.limit.currentData() if self.video.isChecked() else None)
+        self.run_worker()
+
+    def run_worker(self):
+        self.update_status(-1, f'Reading {self.source.platform} details…')
         self.worker.progress.connect(self.update_status)
         self.worker.finished.connect(self.done)
         self.worker.start()
@@ -332,6 +473,21 @@ class Window(QWidget):
     def done(self):
         worker, self.worker = self.worker, None
         worker.deleteLater()
+        self.preview.setEnabled(bool(self.source))
+        if worker.preview:
+            self.action.setEnabled(True)
+            self.preview.setText('Preview')
+            if worker.cancelled:
+                self.update_status(0, 'Preview cancelled')
+            elif worker.error:
+                self.update_status(0, 'Preview unavailable. ' + worker.error)
+            else:
+                self.details.display(worker.result)
+                self.cover.hide()
+                self.details.show()
+                self.preview.setText('Hide')
+                self.update_status(0, 'Preview ready')
+            return
         for control in self.controls + [self.action]:
             control.setEnabled(True)
         self.update_chrome_option()
